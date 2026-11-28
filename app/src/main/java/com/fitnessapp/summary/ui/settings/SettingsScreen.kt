@@ -148,12 +148,8 @@ private fun HealthConnectSection(app: FitnessSummaryApp) {
     }
 
     InfoCard(title = "Health Connect") {
-        Text(
-            text = "Приложение только читает данные. Источник — Garmin Connect, который " +
-                "пишет шаги, пульс, сон и тренировки в Health Connect.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("Чтение измерений из приложений, передающих данные в Health Connect (например, Garmin Connect).",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 
         when (availability) {
             HealthConnectManager.Availability.NOT_INSTALLED -> {
@@ -432,18 +428,13 @@ private fun GarminSection(app: FitnessSummaryApp) {
     val syncState by app.garminSync.state.collectAsState()
 
     InfoCard(title = "Garmin напрямую (неофициально)") {
-        Text(
-            text = "Собственные оценки Garmin — Sleep Score, ВСР, готовность к тренировке, " +
-                "статус тренировок и VO2max, Body Battery, стресс по зонам, интенсивные " +
-                "минуты, вес и Training Effect по тренировкам — в Health Connect не " +
-                "передаются в принципе. Их можно получить только логином напрямую в Garmin " +
-                "Connect тем же протоколом, что использует официальное приложение. Это не " +
-                "поддерживается Garmin и может сломаться при их изменениях без " +
-                "предупреждения. Пароль нигде не сохраняется - только при самом входе, " +
-                "дальше используется токен.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Chip(if(app.garminAuth.isLoggedIn) "Аккаунт подключён" else "Требуется вход",
+            if(app.garminAuth.isLoggedIn) positiveTextColor() else MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Прямое получение фирменных показателей Garmin. Интеграция неофициальная.",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        ExpandableSection("Что получает Garmin напрямую","Данные, ограничения и вход") {
+            Text("Оценка сна, ВСР, готовность, VO2max, стресс, Body Battery, интенсивные минуты, вес и показатели тренировок. Протокол может измениться без предупреждения. Пароль используется при входе; далее используется токен.")
+        }
 
         errorText?.let {
             Text(
@@ -1284,17 +1275,11 @@ private fun StravaSection(app: FitnessSummaryApp) {
     }
 
     InfoCard(title = "История из Strava") {
-        Text(
-            text = "Файл activities.csv из выгрузки Strava — единственный источник за годы до " +
-                "часов. Даёт дату, вид спорта, дистанцию, время и калории каждой тренировки; " +
-                "они попадают в «Объём по неделям» и в «Пульсовые зоны» на «Трендах».\n\n" +
-                "Тренировки, которые уже есть из Garmin, загружаются тоже, но на экранах " +
-                "показываются один раз: совпадение считается при чтении по времени старта " +
-                "(±3 минуты), а не при импорте — какие именно строки окажутся дублями, " +
-                "меняется по мере того, как Garmin догружает свою историю.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("Импорт файла activities.csv. Сохранённые занятия сверяются с единым архивом.",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        ExpandableSection("Правила сверки Strava","Как предотвращается повторный учёт") {
+            Text("Исходные строки сохраняются. Подтверждённые копии Garmin объединяются, исторические занятия Strava и записи без подтверждённого совпадения остаются доступны. Неоднозначные группы показываются для сверки отдельно.")
+        }
 
         if (count > 0) {
             StatRow("Тренировок загружено", count.toString())
@@ -1322,9 +1307,7 @@ private fun StravaSection(app: FitnessSummaryApp) {
                         color = positiveTextColor()
                     )
                     Text(
-                        text = "Новых для приложения: ${result.fresh}. " +
-                            "Уже были из Garmin или Health Connect: ${result.duplicates} — " +
-                            "они не удвоятся ни на одном экране.",
+                        text = "Новых при импорте: ${result.fresh}. Предварительных совпадений: ${result.duplicates}. Итоговый учёт — после сверки архива.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp)
@@ -1393,10 +1376,7 @@ private fun StravaSection(app: FitnessSummaryApp) {
                     "«Запросить архив». На почту придёт .zip; внутри нужен один файл — " +
                     "activities.csv. Остальное (логины, контакты, сообщения, платежи) " +
                     "приложению не нужно и не читается.\n\n" +
-                    "Пульса в старых годах в выгрузке почти нет — у этого аккаунта 0 из 131 " +
-                    "тренировки в 2015-м и 9 из 223 в 2020-м, — поэтому объём за те годы " +
-                    "построится, а интенсивность нет. Шагов, сна и пульса покоя Strava не " +
-                    "хранит вовсе.",
+                    "Если в выгрузке нет пульса, объём занятий может быть доступен, а интенсивность — нет. Дневные показатели из этого файла не импортируются.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp)
@@ -1449,18 +1429,11 @@ private fun GoogleFitSection(app: FitnessSummaryApp) {
     }
 
     InfoCard(title = "История из Google Fit") {
-        Text(
-            text = "Архив Google Takeout — шаги, калории, пульс, пульс покоя и вес за годы, " +
-                "когда часов ещё не было: их писал телефон и браслет. Health Connect эти годы " +
-                "не хранит, у Garmin их нет вовсе.\n\n" +
-                "Читается только то, что Google уже сам объединил по устройствам, — иначе одни " +
-                "и те же шаги посчитались бы столько раз, сколько телефонов их видело. Дни, " +
-                "которые уже знают Garmin или Health Connect, загружаются тоже, но на экранах " +
-                "показываются числа первоисточника: Google Fit подставляется только там, где " +
-                "у остальных пусто.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("Архив Google Takeout: исторические дневные показатели.",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        ExpandableSection("Правила импорта Google Fit","Приоритет источников") {
+            Text("Читаются объединённые Google потоки, а не сумма отдельных устройств. Google Fit заполняет отсутствующие поля, не заменяя доступные измерения более приоритетных источников.")
+        }
 
         if (count > 0) {
             StatRow("Дней загружено", count.toString())
@@ -1631,19 +1604,11 @@ private fun StrengthSection(app: FitnessSummaryApp) {
     }
 
     InfoCard(title = "Силовые тренировки") {
-        Text(
-            text = "Журнал из вашего зального приложения. Подойдёт и бэкап базы (.db, его " +
-                "зальное приложение само кладёт в Google Drive после каждой тренировки), и " +
-                "старая текстовая выгрузка — формат определяется по самому файлу. " +
-                "По базовым упражнениям (приседания, становая, жим лёжа, армейский жим, тяга в " +
-                "наклоне, подтягивания, отжимания на брусьях) на вкладке «Тренды» считаются " +
-                "1ПМ и рабочий вес. " +
-                "Повторный импорт не задваивает: подход опознаётся по тренировке, упражнению и " +
-                "номеру, а бэкап вдобавок перезаписывает свой период целиком, поэтому правки в " +
-                "зальном приложении доезжают сюда.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("Резервная копия GymUp (.db) или текстовая выгрузка подходов.",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        ExpandableSection("Правила повторного импорта GymUp","Что заменяется при обновлении файла") {
+            Text("Повторный импорт распознаёт подход по тренировке, упражнению и номеру. Бэкап заменяет охваченный период, поэтому исправления журнала могут обновить сохранённые данные. Автоматическое создание бэкапа зависит от настроек GymUp.")
+        }
 
         if (sessionCount > 0) {
             StatRow("Тренировок загружено", sessionCount.toString())
@@ -1783,14 +1748,11 @@ private fun ScaleSection(app: FitnessSummaryApp) {
     val palette = metricPalette()
 
     InfoCard(title = "Весы · вес и состав тела") {
-        Text(
-            text = "Взвешивания умных весов (Mi Body Composition Scale и любых других) читаются из " +
-                "Health Connect — туда их отдаёт Google Fit, подключённый к Zepp Life. Отсюда они " +
-                "попадают на экран «День» и в «Тренды», а при включённом переключателе ниже — " +
-                "отправляются в Garmin Connect (единственное, что это приложение пишет в Garmin).",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("Вес и состав тела из доступных источников. История сохраняется отдельно от других показателей.",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        ExpandableSection("Источники веса","Health Connect, Zepp Life и импорт") {
+            Text("Доступны чтение Health Connect, подключение Zepp Life и импорт истории. Отправка веса в Garmin выполняется только при включённом переключателе ниже.")
+        }
 
         // ---- Health Connect: readable? written? -----------------------------------
         when {

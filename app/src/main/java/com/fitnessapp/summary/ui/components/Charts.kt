@@ -6,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -82,15 +85,6 @@ fun WeekBarChart(
                     if(datum.state!=BarState.MEASURED || datum.value==0L) {
                         Text(when(datum.state){BarState.MISSING->"—";BarState.FUTURE->"·";BarState.MEASURED->"0"},
                             style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else if(index==maxIndex) {
-                        Text(
-                            text = formatValue(datum.value),
-                            style = MaterialTheme.typography.labelMedium,
-                            // Values wear an ink token, never the series colour - the
-                            // bar beside the number already carries the identity.
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
                     }
                     if(datum.state==BarState.MEASURED && datum.value>0)Box(
                         Modifier.fillMaxWidth().fillMaxHeight(fraction.coerceAtLeast(0.02f))
@@ -132,8 +126,25 @@ fun WeekBarChart(
         }
         if(data.any{it.state!=BarState.MEASURED})Text("— нет измерения   · будущий день",
             style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(top=6.dp))
+        if(maxIndex>=0)Text("Максимум: ${data[maxIndex].label} · ${formatValue(maxValue)}",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier=Modifier.padding(top=4.dp))
         if(onBarClick!=null)Text("Нажмите на день, чтобы открыть его.",style=MaterialTheme.typography.bodySmall,
             color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(top=4.dp))
+        ExpandableSection("Значения по дням","Точные значения и доступный выбор даты") {
+            data.forEachIndexed { index,datum ->
+                val value=when(datum.state) {
+                    BarState.MEASURED -> formatValue(datum.value)
+                    BarState.MISSING -> "Нет измерения"
+                    BarState.FUTURE -> "Будущий день"
+                }
+                if(onBarClick!=null && datum.state!=BarState.FUTURE) {
+                    TextButton(onClick={onBarClick(index)},modifier=Modifier.fillMaxWidth()) {
+                        Text(datum.label+" · "+value,modifier=Modifier.fillMaxWidth())
+                    }
+                } else StatRow(datum.label,value)
+            }
+        }
     }
 }
 
@@ -166,45 +177,31 @@ fun StageBars(
 
     Column(modifier = modifier.fillMaxWidth()) {
         stages.forEach { stage ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stage.label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1.1f)
-                        .height(10.dp)
-                        .background(
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.10f),
-                            RoundedCornerShape(5.dp)
-                        )
-                ) {
-                    val fraction = if (maxMinutes <= 0) 0f else stage.minutes.toFloat() / maxMinutes
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .fillMaxHeight()
-                            .background(stage.color, RoundedCornerShape(5.dp))
-                    )
+            val fraction=if(maxMinutes<=0)0f else (stage.minutes.toFloat()/maxMinutes).coerceIn(0f,1f)
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
+                if(maxWidth < (230*LocalDensity.current.fontScale).dp) {
+                    Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        StatRow(stage.label,formatValue(stage.minutes))
+                        StageStrip(fraction,stage.color,Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text(stage.label,style=MaterialTheme.typography.bodyMedium,
+                            color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.weight(1f))
+                        StageStrip(fraction,stage.color,Modifier.weight(1.1f))
+                        Text(formatValue(stage.minutes),style=MaterialTheme.typography.bodyMedium,
+                            color=MaterialTheme.colorScheme.onSurface,textAlign=TextAlign.End,
+                            modifier=Modifier.weight(1f).padding(start=8.dp))
+                    }
                 }
-                Text(
-                    text = formatValue(stage.minutes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 8.dp)
-                )
             }
         }
+    }
+}
+
+@Composable
+private fun StageStrip(fraction:Float,color:Color,modifier:Modifier=Modifier) {
+    Box(modifier.height(10.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=0.10f),RoundedCornerShape(5.dp))) {
+        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(color,RoundedCornerShape(5.dp)))
     }
 }
