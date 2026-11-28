@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.test.platform.app.InstrumentationRegistry
 import com.fitnessapp.summary.analytics.TrendPoint
 import java.io.File
@@ -137,5 +142,49 @@ class UiInteractionsTest {
         gate.complete(Unit)
         compose.waitUntil(5000) { compose.onAllNodesWithText("Нет измерений").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Нет измерений").assertIsDisplayed()
+    }
+
+    @Test fun secondaryOnlyChartAndAccessiblePointNavigation() {
+        compose.setContent {
+            FitnessSummaryTheme {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    TrendChart(emptyList(),16000L,16020L,Color(0xFF0E7490),{it.toInt().toString()},
+                        secondary=listOf(TrendPoint(16001L,7f),TrendPoint(16009L,9f)),
+                        secondaryLabel="Оценка")
+                }
+            }
+        }
+        compose.onNodeWithText("Нет данных за этот период.").assertDoesNotExist()
+        compose.onNodeWithText("Оценка: 9",substring=true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Предыдущее измерение").performScrollTo().performClick()
+        compose.onNodeWithText("Оценка: 7",substring=true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Следующее измерение").performClick()
+        compose.onNodeWithText("Оценка: 9",substring=true).assertIsDisplayed()
+    }
+
+    @Test fun largeFontMetricsAndDetailsRemainReadable() {
+        compose.setContent {
+            val density=LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density,1.5f)) {
+                FitnessSummaryTheme(darkTheme=true) {
+                    androidx.compose.material3.Surface {
+                        Column(Modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState())) {
+                            Row(Modifier.fillMaxWidth()) {
+                                MetricCard("🔥","Расход энергии","12 345",Color.Red,Modifier.weight(1f),unit="ккал")
+                                MetricCard("👟","Шаги","12 345",Color.Green,Modifier.weight(1f))
+                            }
+                            StatRow("Последняя проверенная копия","28 ноября 2026, 23:00")
+                            ExpandableSection("Источники данных","История и обновления") { Text("Проверяемая история") }
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("ккал").assertIsDisplayed()
+        compose.onNodeWithText("Источники данных").performScrollTo().performClick()
+        compose.onNodeWithText("Проверяемая история").performScrollTo().assertIsDisplayed()
+        val dir=File(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null),"trend-regression").apply{mkdirs()}
+        val bitmap=compose.onRoot().captureToImage().asAndroidBitmap()
+        File(dir,"large_font_150_dark.png").outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
     }
 }

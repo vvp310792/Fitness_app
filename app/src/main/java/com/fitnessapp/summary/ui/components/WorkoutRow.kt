@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -148,6 +151,7 @@ private fun garminEffectLine(activity: GarminActivity): String? {
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActivityCard(
     emoji: String,
@@ -174,7 +178,7 @@ private fun ActivityCard(
                     .background(palette.workout.copy(alpha = 0.15f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text(emoji, style = MaterialTheme.typography.titleMedium)
+                Icon(presentationIcon(emoji), contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
             }
 
             Column(
@@ -192,9 +196,10 @@ private fun ActivityCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     facts.forEach { fact ->
                         Text(

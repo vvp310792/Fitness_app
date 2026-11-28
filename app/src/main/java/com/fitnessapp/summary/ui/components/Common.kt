@@ -4,6 +4,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,42 +50,41 @@ fun MetricCard(
     value: String,
     accent: Color,
     modifier: Modifier = Modifier,
-    caption: String? = null
+    caption: String? = null,
+    unit: String? = null
 ) {
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .background(accent.copy(alpha = 0.15f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(emoji, style = MaterialTheme.typography.bodyMedium)
-                }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
+        BoxWithConstraints(Modifier.padding(12.dp)) {
+            val scale = LocalDensity.current.fontScale
+            val compact = maxWidth < (96 * scale).dp
+            val numberStyle = when {
+                maxWidth < (78 * scale).dp -> MaterialTheme.typography.bodyLarge
+                compact -> MaterialTheme.typography.headlineSmall
+                else -> MaterialTheme.typography.headlineMedium
             }
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 6.dp)
-            )
-            if (caption != null) {
-                Text(
-                    text = caption,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (compact) {
+                    MetricIcon(emoji, accent)
+                    Text(label, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MetricIcon(emoji, accent)
+                        Text(label, style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f))
+                    }
+                }
+                Text(value, style = numberStyle, color = MaterialTheme.colorScheme.onSurface)
+                if (unit != null && value != "-") Text(unit, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                caption?.let { Text(it, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
     }
@@ -93,17 +98,22 @@ fun StatRow(
     modifier: Modifier = Modifier,
     valueColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(text=label,style=MaterialTheme.typography.bodyMedium,
-            color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.weight(1f))
-        Text(text=value,style=MaterialTheme.typography.bodyLarge,color=valueColor,
-            textAlign=TextAlign.End,modifier=Modifier.weight(0.85f))
+    BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        val stacked = maxWidth < (220 * LocalDensity.current.fontScale).dp
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(value, style = MaterialTheme.typography.bodyLarge, color = valueColor)
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text(value, style = MaterialTheme.typography.bodyLarge, color = valueColor,
+                    textAlign = TextAlign.End, modifier = Modifier.weight(0.85f))
+            }
+        }
     }
 }
 
@@ -149,7 +159,7 @@ fun EmptyState(
             .padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(emoji, style = MaterialTheme.typography.headlineMedium)
+        Icon(presentationIcon(emoji), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
@@ -190,3 +200,31 @@ fun positiveTextColor():Color=if(MaterialTheme.colorScheme.surface.luminance()>0
 @Composable
 fun warningTextColor():Color=if(MaterialTheme.colorScheme.surface.luminance()>0.5f)
     Color(0xFF92400E) else Color(0xFFFCD34D)
+
+/** Stable vector artwork; the label is the accessible name, never the decorative icon. */
+internal fun presentationIcon(symbol: String): ImageVector = when {
+    symbol.startsWith("👟") || symbol.startsWith("🚶") -> Icons.Filled.DirectionsWalk
+    symbol.startsWith("🏃") -> Icons.Filled.DirectionsRun
+    symbol.startsWith("🚴") || symbol.startsWith("🚵") -> Icons.Filled.DirectionsBike
+    symbol.startsWith("🏊") -> Icons.Filled.Pool
+    symbol.startsWith("🏋") -> Icons.Filled.FitnessCenter
+    symbol.startsWith("📍") -> Icons.Filled.Place
+    symbol.startsWith("🔥") -> Icons.Filled.LocalFireDepartment
+    symbol.startsWith("❤") || symbol.startsWith("💓") -> Icons.Filled.Favorite
+    symbol.startsWith("🌙") -> Icons.Filled.Bedtime
+    symbol.startsWith("🟢") -> Icons.Filled.CheckCircle
+    symbol.startsWith("⚡") -> Icons.Filled.Bolt
+    symbol.startsWith("🔋") -> Icons.Filled.BatteryFull
+    symbol.startsWith("⌚") -> Icons.Filled.Watch
+    symbol.startsWith("📊") || symbol.startsWith("📈") -> Icons.Filled.Insights
+    else -> Icons.Filled.FitnessCenter
+}
+
+@Composable
+internal fun MetricIcon(symbol: String, accent: Color, modifier: Modifier = Modifier) {
+    Box(modifier.size(28.dp).background(accent.copy(alpha = 0.15f), CircleShape),
+        contentAlignment = Alignment.Center) {
+        Icon(presentationIcon(symbol), contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+    }
+}

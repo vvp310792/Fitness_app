@@ -1,6 +1,7 @@
 package com.fitnessapp.summary.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
@@ -155,4 +156,4 @@ private val DarkMetrics = MetricPalette(
 )
 
 @Composable
-fun metricPalette(): MetricPalette = if (isSystemInDarkTheme()) DarkMetrics else LightMetrics
+fun metricPalette(): MetricPalette = if (MaterialTheme.colorScheme.surface.luminance()<0.5f) DarkMetrics else LightMetrics

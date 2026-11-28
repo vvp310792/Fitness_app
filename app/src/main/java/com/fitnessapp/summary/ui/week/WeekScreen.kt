@@ -7,6 +7,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.TextButton
 import com.fitnessapp.summary.ui.components.LocalDateSaver
 import com.fitnessapp.summary.ui.components.DateNavigator
+import com.fitnessapp.summary.ui.components.ExpandableSection
 import com.fitnessapp.summary.ui.components.barState
 import com.fitnessapp.summary.analytics.ArchiveResult
 import com.fitnessapp.summary.analytics.WorkoutPeriod
@@ -180,7 +181,12 @@ fun WeekScreen(app:FitnessSummaryApp,onOpenDay:(LocalDate)->Unit={},onSettings:(
             Text("Дополнительные дни: ${additionalFloors.size}. Не суммируются с копиями Garmin.",style=MaterialTheme.typography.bodySmall)
         } }
         if (archive!=null) {
-            if(period.episodes.isNotEmpty())item { InfoCard("Тренировки за неделю") { WorkoutTotals(period,detailed=false) } }
+            if(period.episodes.isNotEmpty())item {
+                if(week.isEmpty) InfoCard("Тренировки за неделю") { WorkoutTotals(period,detailed=false) }
+                else ExpandableSection("Подробные итоги тренировок","Дистанция, полнота измерений и сверка") {
+                    InfoCard("За выбранную неделю") { WorkoutTotals(period,detailed=false) }
+                }
+            }
             items(period.displayGroups,key={it.key}) { group -> WorkoutGroupCard(group,showDate=true) }
         }
     }
@@ -374,6 +380,7 @@ private fun WeekTotals(
                 } else "-",
                 accent = palette.calories,
                 modifier = Modifier.weight(1f),
+                unit = "ккал",
                 caption = buildList {
                     if (week.totalActiveCaloriesKcal > 0) add("активные ${formatCount(week.totalActiveCaloriesKcal)}")
                     if (week.avgTotalCaloriesKcal > 0) add("${formatCount(week.avgTotalCaloriesKcal)} в день")
@@ -381,11 +388,11 @@ private fun WeekTotals(
             )
             MetricCard(
                 emoji = "🏋",
-                label = "Однозначные занятия",
+                label = "Тренировки",
                 value = week.workoutCount.toString(),
                 accent = palette.workout,
                 modifier = Modifier.weight(1f),
-                caption = if (week.workoutMinutes > 0) formatDuration(week.workoutMinutes) else null
+                caption = if (week.workoutMinutes > 0) "Учтённые · "+formatDuration(week.workoutMinutes) else "Учтённые"
             )
         }
 

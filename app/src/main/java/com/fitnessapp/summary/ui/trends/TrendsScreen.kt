@@ -37,8 +37,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import com.fitnessapp.summary.ui.components.presentationIcon
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -120,7 +126,7 @@ private val WINDOWS = listOf(
  */
 // FlowRow is still marked experimental in Compose Foundation 1.7 (BOM 2024.12.01), but
 // it is the layout for the window chips: they must wrap, not scroll off the edge.
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
     val today=rememberCurrentDate()
@@ -129,6 +135,11 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
     var smoothingName by rememberSaveable{mutableStateOf(TrendSmoothing.MEDIAN.name)}
     val smoothing=TrendSmoothing.entries.firstOrNull{it.name==smoothingName} ?: TrendSmoothing.MEDIAN
     var periodMenu by remember{mutableStateOf(false)}
+    var categoryMenu by remember{mutableStateOf(false)}
+    val categories=listOf("all" to "Обзор","activity" to "Активность","recovery" to "Восстановление","body" to "Тело",
+        "strength" to "Силовые","endurance" to "Выносливость")
+    val listState=rememberLazyListState()
+    val scope=rememberCoroutineScope()
     var retry by remember{mutableIntStateOf(0)}
     fun show(name:String)=category=="all" || category==name
     val windowDays = WINDOWS[windowIndex].first
@@ -241,27 +252,41 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
     CompositionLocalProvider(LocalTrendSmoothing provides smoothing) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Text("Тренды",style=MaterialTheme.typography.headlineMedium)
-            Box {
-                OutlinedButton(onClick={periodMenu=true},modifier=Modifier.fillMaxWidth()){Text("Период: "+WINDOWS[windowIndex].second+" ▾")}
-                DropdownMenu(expanded=periodMenu,onDismissRequest={periodMenu=false}) {
-                    WINDOWS.forEachIndexed { i,(_,label)->DropdownMenuItem(text={Text(label)},onClick={windowIndex=i;periodMenu=false}) }
+        item { Text("Тренды",style=MaterialTheme.typography.headlineMedium) }
+        stickyHeader {
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(vertical=4.dp),
+                verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        OutlinedButton(onClick={periodMenu=true},modifier=Modifier.fillMaxWidth()){
+                            Text("Период: "+WINDOWS[windowIndex].second+" ▾")
+                        }
+                        DropdownMenu(expanded=periodMenu,onDismissRequest={periodMenu=false}) {
+                            WINDOWS.forEachIndexed { i,(_,label)->DropdownMenuItem(text={Text(label)},onClick={
+                                windowIndex=i;periodMenu=false;scope.launch{listState.scrollToItem(0)}
+                            }) }
+                        }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        OutlinedButton(onClick={categoryMenu=true},modifier=Modifier.fillMaxWidth()){
+                            Text((categories.firstOrNull{it.first==category}?.second ?: "Обзор")+" ▾")
+                        }
+                        DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) {
+                            categories.forEach { (key,label)->DropdownMenuItem(text={Text(label)},onClick={
+                                category=key;categoryMenu=false;scope.launch{listState.scrollToItem(0)}
+                            }) }
+                        }
+                    }
                 }
-            }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                TrendSmoothing.entries.forEach{mode->
-                    FilterChip(selected=smoothing==mode,onClick={smoothingName=mode.name},
-                        label={Text(mode.label)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
-                }
-            }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                listOf("all" to "Обзор","activity" to "Активность","recovery" to "Восстановление","body" to "Тело",
-                    "strength" to "Силовые","endurance" to "Выносливость").forEach{(key,label)->
-                    FilterChip(selected=category==key,onClick={category=key},label={Text(label)},modifier=Modifier.heightIn(min=48.dp))
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    TrendSmoothing.entries.forEach{mode->
+                        FilterChip(selected=smoothing==mode,onClick={smoothingName=mode.name},
+                            label={Text(mode.label)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
+                    }
                 }
             }
         }
@@ -321,14 +346,15 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
         }
 
         if(show("recovery")) {
-        trendCard("Готовность к тренировке", LifestyleAnalytics.readinessTrend(readiness), fromEpoch, toEpoch, palette.readiness, smoothWindow, floorAtZero = true) { it.toInt().toString() }
-        trendCard("Оценка сна", LifestyleAnalytics.sleepScoreTrend(sleeps), fromEpoch, toEpoch, palette.sleep, smoothWindow, floorAtZero = true) { it.toInt().toString() }
-        trendCard("Длительность сна", mergedDays.filter { it.sleepTotalMinutes>0 }.map { TrendPoint(it.dateEpochDay,it.sleepTotalMinutes.toFloat()) }, fromEpoch, toEpoch, palette.sleep, smoothWindow, goal = 480f) { formatSleepDuration(it.toInt()) }
+        trendCard("Готовность к тренировке", LifestyleAnalytics.readinessTrend(readiness), fromEpoch, toEpoch, palette.readiness, smoothWindow, floorAtZero = true, sourceLabel="Garmin") { it.toInt().toString() }
+        trendCard("Оценка сна", LifestyleAnalytics.sleepScoreTrend(sleeps), fromEpoch, toEpoch, palette.sleep, smoothWindow, floorAtZero = true, sourceLabel="Garmin") { it.toInt().toString() }
+        trendCard("Длительность сна", mergedDays.filter { it.sleepTotalMinutes>0 }.map { TrendPoint(it.dateEpochDay,it.sleepTotalMinutes.toFloat()) }, fromEpoch, toEpoch, palette.sleep, smoothWindow, goal = 480f, sourceLabel="Garmin, Health Connect / Google Health, архив Google Fit") { formatSleepDuration(it.toInt()) }
 
         val latestHrv = hrvs.lastOrNull { it.hasBaseline }
         trendCard(
             "ВСР за ночь, мс",
             LifestyleAnalytics.hrvTrend(hrvs), fromEpoch, toEpoch, palette.hrv, smoothWindow,
+            sourceLabel = "Garmin",
             band = latestHrv?.let { it.baselineBalancedLow.toFloat()..it.baselineBalancedUpper.toFloat() },
             footnote = latestHrv?.let { "Закрашено: ваша базовая линия ${it.baselineBalancedLow}–${it.baselineBalancedUpper} мс" }
         ) { it.toInt().toString() }
@@ -355,6 +381,7 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
                 fromEpoch, toEpoch, palette.heart, smoothWindow,
                 secondary = if (nothingVerified) emptyList() else rhrNoNight,
                 secondaryLabel="Без ночной записи",
+                sourceLabel="Garmin; резерв — Health Connect / Google Health и архив Google Fit",
                 footnote = when {
                     nothingVerified ->
                         "За этот период часы не измерили ни одной ночи, поэтому весь график — " +
@@ -371,8 +398,8 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
                 }
             ) { it.toInt().toString() }
         }
-        trendCard("Стресс, средний за день", LifestyleAnalytics.stressTrend(summaries), fromEpoch, toEpoch, palette.stress, smoothWindow, floorAtZero = true, goal = 50f, footnote = "Пунктир: 50 — граница зоны низкого стресса по Garmin") { it.toInt().toString() }
-        trendCard("Энергия при пробуждении", LifestyleAnalytics.bodyBatteryWakeTrend(summaries), fromEpoch, toEpoch, palette.bodyBattery, smoothWindow, floorAtZero = true, goal = 50f) { it.toInt().toString() }
+        trendCard("Стресс, средний за день", LifestyleAnalytics.stressTrend(summaries), fromEpoch, toEpoch, palette.stress, smoothWindow, floorAtZero = true, goal = 50f, footnote = "Пунктир: 50 — граница зоны низкого стресса по Garmin", sourceLabel="Garmin") { it.toInt().toString() }
+        trendCard("Энергия при пробуждении", LifestyleAnalytics.bodyBatteryWakeTrend(summaries), fromEpoch, toEpoch, palette.bodyBattery, smoothWindow, floorAtZero = true, goal = 50f, sourceLabel="Garmin") { it.toInt().toString() }
         // The step chart is the one place where the imported years and the watch years sit on
         // the same axis, and the instrument changed between them. The size of that change is
         // measured on this person's own overlapping days, never assumed.
@@ -386,7 +413,7 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
         } else {
             null
         }
-        trendCard("Шаги", LifestyleAnalytics.stepsTrend(summaries, daysWithFit), fromEpoch, toEpoch, palette.steps, smoothWindow, floorAtZero = true, goal = 10000f, footnote = stepsNote) { formatCount(it.toLong()) }
+        trendCard("Шаги", LifestyleAnalytics.stepsTrend(summaries, daysWithFit), fromEpoch, toEpoch, palette.steps, smoothWindow, floorAtZero = true, goal = 10000f, footnote = stepsNote, sourceLabel="Garmin; резерв — Health Connect / Google Health и архив Google Fit") { formatCount(it.toLong()) }
 
         // Total and active on one chart: same unit, same metric seen two ways, and the
         // gap between the lines is the resting burn. Solid is the total because that is
@@ -401,23 +428,25 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
                 floorAtZero = true,
                 secondary = if (totalCalories.isEmpty()) emptyList() else activeCalories,
                 secondaryLabel="Активные калории",
+                sourceLabel="Garmin; резерв — Health Connect / Google Health и архив Google Fit",
                 footnote = if (totalCalories.isNotEmpty() && activeCalories.isNotEmpty()) {
                     "Сплошная линия — всего за день, пунктир — активные. Расстояние между ними — расход в покое."
                 } else null
             ) { formatCount(it.toLong()) }
         }
-        trendCard("Интенсивные минуты за день", LifestyleAnalytics.intensityMinutesTrend(summaries), fromEpoch, toEpoch, palette.workout, smoothWindow, floorAtZero = true, footnote = "Интенсивные минуты считаются вдвое, как в Garmin. Недельная цель — на вкладке «Неделя».") { it.toInt().toString() }
+        trendCard("Интенсивные минуты за день", LifestyleAnalytics.intensityMinutesTrend(summaries), fromEpoch, toEpoch, palette.workout, smoothWindow, floorAtZero = true, footnote = "Интенсивные минуты считаются вдвое, как в Garmin. Недельная цель — на вкладке «Неделя».", sourceLabel="Garmin") { it.toInt().toString() }
 
         }
         if(show("endurance")) {
         val vo2 = LifestyleAnalytics.vo2MaxTrend(training)
-        if (vo2.isNotEmpty()) trendCard("VO2max", vo2, fromEpoch, toEpoch, palette.training, smoothWindow) { formatDecimal(it) }
+        if (vo2.isNotEmpty()) trendCard("VO2max", vo2, fromEpoch, toEpoch, palette.training, smoothWindow, sourceLabel="Garmin") { formatDecimal(it) }
 
         val acute = LifestyleAnalytics.acuteLoadTrend(training)
         if (acute.isNotEmpty()) {
             val latest = training.lastOrNull { it.hasLoad }
             trendCard(
                 "Острая нагрузка (7 дней)", acute, fromEpoch, toEpoch, palette.training, smoothWindow, floorAtZero = true,
+                sourceLabel = "Garmin",
                 goal = latest?.dailyTrainingLoadChronic?.takeIf { it > 0 }?.toFloat(),
                 footnote = latest?.let { "Пунктир: хроническая нагрузка ${it.dailyTrainingLoadChronic}. Оптимум по Garmin — острая в пределах 0,8–1,3 от хронической." }
             ) { it.toInt().toString() }
@@ -427,20 +456,21 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
         if(show("activity")) {
         val floorsByDay=summaries.filter { it.floorsAscended>0 }.associate { it.dateEpochDay to it.floorsAscended.toFloat() }.toMutableMap()
         healthRows.forEach { r -> r.floors?.let { v -> floorsByDay.putIfAbsent(r.summary.dateEpochDay,v.toFloat()) } }
-        trendCard("Этажи",floorsByDay.entries.sortedBy { it.key }.map { TrendPoint(it.key,it.value) },fromEpoch,toEpoch,palette.steps,smoothWindow,floorAtZero=true) { formatDecimal(it) }
-        trendCard("Средний пульс за день",mergedDays.filter { it.avgHeartRate>0 }.map { TrendPoint(it.dateEpochDay,it.avgHeartRate.toFloat()) },fromEpoch,toEpoch,palette.heart,smoothWindow) { formatDecimal(it) }
-        trendCard("Дневная дистанция",mergedDays.filter { it.distanceMeters>0 }.map { TrendPoint(it.dateEpochDay,it.distanceMeters/1000f) },fromEpoch,toEpoch,palette.distance,smoothWindow,floorAtZero=true) { "${formatDecimal(it)} км" }
+        trendCard("Этажи",floorsByDay.entries.sortedBy { it.key }.map { TrendPoint(it.key,it.value) },fromEpoch,toEpoch,palette.steps,smoothWindow,floorAtZero=true, sourceLabel="Garmin, дополнительно Google Health") { formatDecimal(it) }
+        trendCard("Средний пульс за день",mergedDays.filter { it.avgHeartRate>0 }.map { TrendPoint(it.dateEpochDay,it.avgHeartRate.toFloat()) },fromEpoch,toEpoch,palette.heart,smoothWindow, sourceLabel="Health Connect / Google Health, архив Google Fit") { formatDecimal(it) }
+        trendCard("Дневная дистанция",mergedDays.filter { it.distanceMeters>0 }.map { TrendPoint(it.dateEpochDay,it.distanceMeters/1000f) },fromEpoch,toEpoch,palette.distance,smoothWindow,floorAtZero=true, sourceLabel="Garmin; резерв — Health Connect / Google Health и архив Google Fit") { "${formatDecimal(it)} км" }
         }
         if(show("body")) {
         val weightPoints = bodyDays.map { TrendPoint(it.day,it.weightGrams/1000f) }
         for(source in listOf(BodyProjection.Z,BodyProjection.G,BodyProjection.H,BodyProjection.GH)) {
             val values=bodyDays.filter { it.source==source }
-            trendCard("Жир, % · $source",values.filter { it.fatPercent>0 }.map { TrendPoint(it.day,it.fatPercent) },fromEpoch,toEpoch,palette.weight,smoothWindow,maxGapDays=30) { formatDecimal(it) }
-            trendCard("Вода, % · $source",values.filter { it.waterPercent>0 }.map { TrendPoint(it.day,it.waterPercent) },fromEpoch,toEpoch,palette.weight,smoothWindow,maxGapDays=30) { formatDecimal(it) }
+            trendCard("Жир, % · $source",values.filter { it.fatPercent>0 }.map { TrendPoint(it.day,it.fatPercent) },fromEpoch,toEpoch,palette.weight,smoothWindow,maxGapDays=30,sourceLabel=source) { formatDecimal(it) }
+            trendCard("Вода, % · $source",values.filter { it.waterPercent>0 }.map { TrendPoint(it.day,it.waterPercent) },fromEpoch,toEpoch,palette.weight,smoothWindow,maxGapDays=30,sourceLabel=source) { formatDecimal(it) }
             val muscleTitle=if(source==BodyProjection.G) "Скелетная мышечная масса Garmin, кг" else "Мышечная масса, кг · $source"
-            trendCard(muscleTitle,values.filter { it.muscleGrams>0 }.map { TrendPoint(it.day,it.muscleGrams/1000f) },fromEpoch,toEpoch,palette.weight,smoothWindow,maxGapDays=30) { formatDecimal(it) }
+            trendCard(muscleTitle,values.filter { it.muscleGrams>0 }.map { TrendPoint(it.day,it.muscleGrams/1000f) },fromEpoch,toEpoch,palette.weight,smoothWindow,maxGapDays=30,sourceLabel=source) { formatDecimal(it) }
         }
-        if (weightPoints.isNotEmpty()) trendCard("Вес, кг", weightPoints, fromEpoch, toEpoch, palette.weight, smoothWindow,maxGapDays=30) { formatDecimal(it) }
+        if (weightPoints.isNotEmpty()) trendCard("Вес, кг", weightPoints, fromEpoch, toEpoch, palette.weight, smoothWindow,maxGapDays=30,
+            sourceLabel=bodyDays.map{it.source}.distinct().joinToString(" / ")) { formatDecimal(it) }
 
         }
         if(show("endurance")) {
@@ -475,11 +505,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trendCard(
     footnote: String? = null,
     maxGapDays:Long=1L,
     secondaryLabel:String="Вторая серия",
+    sourceLabel:String,
     formatValue: (Float) -> String
 ) {
     if(points.none{it.epochDay in fromEpoch..toEpoch} && secondary.none{it.epochDay in fromEpoch..toEpoch})return
     item(key = title) {
         InfoCard(title = title) {
+            Text("Источник показателя: $sourceLabel",style=MaterialTheme.typography.labelMedium,
+                color=MaterialTheme.colorScheme.onSurfaceVariant)
             TrendChart(
                 points = points,
                 fromEpochDay = fromEpoch,
@@ -495,7 +528,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trendCard(
                 secondaryLabel=secondaryLabel,
                 modifier = Modifier.padding(top = 4.dp)
             )
-            if (footnote != null && points.isNotEmpty()) {
+            if (footnote != null) {
                 Text(
                     text = footnote,
                     style = MaterialTheme.typography.labelMedium,
@@ -503,9 +536,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trendCard(
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
-            if (points.isNotEmpty()) {
-                StatRow("Дней с данными", points.count { it.epochDay in fromEpoch..toEpoch }.toString())
-            }
+            val measuredDays=(points.asSequence()+secondary.asSequence()).map{it.epochDay}
+                .filter{it in fromEpoch..toEpoch}.distinct().count()
+            StatRow("Дней с измерениями", "$measuredDays из ${toEpoch-fromEpoch+1}")
         }
     }
 }
@@ -819,7 +852,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sportDistanceSection(
 
     sportWeeks.forEach { (sport, weeks) ->
         item(key = "sport-${sport.key}") {
-            InfoCard(title = "${sport.emoji} ${sport.title}") {
+            InfoCard(title = sport.title) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Icon(presentationIcon(sport.emoji),contentDescription=null,tint=MaterialTheme.colorScheme.primary)
+                    Text("Единый архив тренировок",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 val active = weeks.filter { it.meters > 0 }
                 StatRow("Всего за период", formatDistance(weeks.sumOf { it.meters }))
                 StatRow("В среднем за неделю", formatDistance((SportDistanceAnalytics.averageKmPerWeek(weeks) * 1000).toInt()))
@@ -884,6 +921,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.strengthSection(
         item(key = "lift-${lift.key}") {
             val inWindow = sessions.filter { it.dateEpochDay in fromEpoch..toEpoch }
             InfoCard(title = lift.title) {
+                Text("Источник: сохранённые силовые подходы",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if (inWindow.isEmpty()) {
                     Text(
                         text = "Нет тренировок за этот период.",

@@ -280,12 +280,13 @@ private fun DayMetrics(day: DailySummary, extra: GarminDailyExtra?, palette: Met
                 // be shown large, which is the smaller half of the day and not what
                 // "калории" means to a reader glancing at a tile.
                 value = if (day.totalCaloriesKcal > 0) {
-                    formatCount(day.totalCaloriesKcal)+" ккал"
+                    formatCount(day.totalCaloriesKcal)
                 } else if (day.activeCaloriesKcal > 0) {
-                    formatCount(day.activeCaloriesKcal)+" ккал"
+                    formatCount(day.activeCaloriesKcal)
                 } else "-",
                 accent = palette.calories,
                 modifier = Modifier.weight(1f),
+                unit = "ккал",
                 caption = when {
                     // Resting is what the body spends doing nothing; Garmin reports the
                     // total and the active part, so the rest is the difference, not a

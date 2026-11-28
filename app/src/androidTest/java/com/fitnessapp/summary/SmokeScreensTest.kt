@@ -74,6 +74,7 @@ class SmokeScreensTest {
                 shot(name)
                 if (label == "Тренды") cardShot("Стресс, средний за день", "${name}_stress")
                 if (label == "Тренды" || label == "Я") scrollShots(name)
+                if (label == "Я") expandedSettingsShots(name)
             }
         }
         dumpLogs()
@@ -122,6 +123,25 @@ class SmokeScreensTest {
             Thread.sleep(500)
             shot(name)
             list[body].performScrollToIndex(0)
+            compose.waitForIdle()
+        }
+    }
+
+    private fun expandedSettingsShots(prefix:String) {
+        val list=compose.onAllNodes(hasScrollAction())
+        val nodes=list.fetchSemanticsNodes()
+        if(nodes.isEmpty())return
+        val body=nodes.indices.maxBy{nodes[it].size.height}
+        for((i,label) in listOf("Источники данных","Импорт истории","Пульсовые зоны","Обновления","Диагностика и экспорт").withIndex()) {
+            val collapsed = hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Свернуто")
+            val expanded = hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Развёрнуто")
+            list[body].performScrollToNode(collapsed)
+            compose.onNode(collapsed).performClick()
+            compose.waitForIdle()
+            shot("${prefix}_expanded_$i")
+            // Match the disclosure state, not a same-named nested section.
+            list[body].performScrollToNode(expanded)
+            compose.onNode(expanded).performClick()
             compose.waitForIdle()
         }
     }
