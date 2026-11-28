@@ -49,3 +49,24 @@ if grep -q "FAILURES!!!" "$OUT/instrument.txt" || ! grep -q "^OK (" "$OUT/instru
   exit 1
 fi
 echo "Тест на эмуляторе прошёл"
+
+# Repeat the real five-tab screen walk, not just a single composable, with
+# system night mode and a larger font. Each run has independent artifacts.
+run_ui_variant() {
+  local name="$1" night="$2" font="$3"
+  mkdir -p "$OUT/$name"
+  adb shell cmd uimode night "$night" >/dev/null || return 1
+  adb shell settings put system font_scale "$font" || return 1
+  adb shell am force-stop com.fitnessapp.summary || true
+  adb shell am instrument -w -r -e class 'com.fitnessapp.summary.SmokeScreensTest#walkAllTabs' \
+    com.fitnessapp.summary.test/androidx.test.runner.AndroidJUnitRunner \
+    | tee "$OUT/$name/instrument.txt"
+  adb pull /sdcard/Android/data/com.fitnessapp.summary/files/shots "$OUT/$name/" || return 1
+  if grep -q "FAILURES!!!" "$OUT/$name/instrument.txt" || ! grep -q "^OK (" "$OUT/$name/instrument.txt"; then
+    return 1
+  fi
+}
+trap 'adb shell cmd uimode night no >/dev/null 2>&1; adb shell settings put system font_scale 1.0 >/dev/null 2>&1' EXIT
+run_ui_variant dark yes 1.0 || exit 1
+run_ui_variant large_font yes 1.3 || exit 1
+adb logcat -d -b crash > "$OUT/crash.txt" || true

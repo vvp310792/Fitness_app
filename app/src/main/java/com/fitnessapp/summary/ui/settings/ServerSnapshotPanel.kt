@@ -110,7 +110,12 @@ private fun OwnerSnapshotPanel(app: FitnessSummaryApp,uid: String) {
                 displayedRemote?.records==local.records && displayedRemote?.groups==local.groups->"Проверенная копия актуальна"
             else->"Проверенная копия сохранена"
         },style=MaterialTheme.typography.titleSmall)
-        local?.let{StatRow("Снимок ПК",snapshotTime(it.publishedSeconds))}
+        local?.let{
+            StatRow("Копия опубликована на ПК",snapshotTime(it.publishedSeconds))
+            StatRow("Применена на телефоне",snapshotTime(it.appliedAtMillis/1000))
+        }
+        Text("Дата копии не равна дате последнего измерения; актуальность показателей видна в разделах данных.",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         when {
             syncing->Text(refresh?.progress?.let(::progressLabel) ?: "Начинаем обновление…",style=MaterialTheme.typography.bodySmall)
             refresh?.error!=null->Text(if(local==null)"Не удалось загрузить данные." else "Не удалось обновить. Последняя копия сохранена.",

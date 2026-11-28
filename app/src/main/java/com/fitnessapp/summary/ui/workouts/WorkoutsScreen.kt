@@ -23,6 +23,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.size
+import com.fitnessapp.summary.ui.components.ExpandableSection
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -146,6 +153,14 @@ fun WorkoutsScreen(app: FitnessSummaryApp) {
                     }
                 }
                 if(period==-1) {
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        (today.year downTo (today.year-3)).forEach { year ->
+                            val start=LocalDate.of(year,1,1)
+                            val end=LocalDate.of(year,12,31).coerceAtMost(today)
+                            FilterChip(selected=fromDay==start.toEpochDay() && toDay==end.toEpochDay(),
+                                onClick={fromDay=start.toEpochDay();toDay=end.toEpochDay()},label={Text(year.toString())})
+                        }
+                    }
                     OutlinedButton(onClick={pickDate(context,LocalDate.ofEpochDay(fromDay),today){d->fromDay=d.toEpochDay();if(toDay<fromDay)toDay=fromDay}},modifier=Modifier.fillMaxWidth()){Text("С "+LocalDate.ofEpochDay(fromDay))}
                     OutlinedButton(onClick={pickDate(context,LocalDate.ofEpochDay(toDay),today){d->toDay=d.toEpochDay();if(fromDay>toDay)fromDay=toDay}},modifier=Modifier.fillMaxWidth()){Text("По "+LocalDate.ofEpochDay(toDay))}
                 }
@@ -157,7 +172,7 @@ fun WorkoutsScreen(app: FitnessSummaryApp) {
                 Text("Источник",style=MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     FilterChip(selected=source=="ALL",onClick={source="ALL"},label={Text("Все")})
-                    FitnessSource.entries.filter{it in setOf(FitnessSource.GARMIN,FitnessSource.GYMUP,FitnessSource.STRAVA,FitnessSource.HEALTH_CONNECT,FitnessSource.GOOGLE_HEALTH,FitnessSource.GOOGLE_FIT)}.forEach{src->
+                    FitnessSource.entries.forEach{src->
                         FilterChip(selected=source==src.name,onClick={source=src.name},label={Text(src.label())})
                     }
                 }
@@ -250,7 +265,9 @@ fun WorkoutGroupCard(group: WorkoutDisplayGroup, showDate: Boolean = false) {
         return
     }
     var expanded by rememberSaveable(group.key) { mutableStateOf(false) }
-    Card(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()) {
+    Card(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth(),
+        colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
+        elevation=CardDefaults.cardElevation(defaultElevation=1.dp)) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Группа для сверки",style=MaterialTheme.typography.titleMedium)
             Text(group.members.map { it.primary.session.sport.label() }.distinct().joinToString(" · "),
@@ -275,19 +292,35 @@ fun WorkoutGroupCard(group: WorkoutDisplayGroup, showDate: Boolean = false) {
 @Composable
 fun ArchiveCard(row: ArchiveEpisode, showDate: Boolean = false) {
     var expanded by rememberSaveable(row.episode.primary.key) { mutableStateOf(false) }
-    Card(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()) {
+    Card(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth(),
+        colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),
+        elevation=CardDefaults.cardElevation(defaultElevation=1.dp)) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text(row.primary.session.sport.label()+" · "+row.primary.title,style=MaterialTheme.typography.titleMedium)
-            Text((if(showDate) formatDayMonth(LocalDate.ofEpochDay(row.primary.day))+" · " else "")+
-                formatTime(row.startMillis)+" · "+row.primary.session.sport.label(),
-                style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            val sport=row.primary.session.sport
+            val sportLabel=sport.label()
+            val title=workoutCardTitle(sportLabel,row.primary.title)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Icon(sport.icon(),contentDescription=null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(24.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title,style=MaterialTheme.typography.titleMedium)
+                    Text(buildString {
+                        if(showDate) append(formatDayMonth(LocalDate.ofEpochDay(row.primary.day))).append(" · ")
+                        append(formatTime(row.startMillis))
+                        if(!title.equals(sportLabel,ignoreCase=true)) append(" · ").append(sportLabel)
+                    },style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                if(sport==FitnessSport.STRENGTH && row.sets.isNotEmpty()) Text("${row.sets.size} подходов")
                 row.durationSeconds?.let { Text(secondsLabel(it)) }
                 row.distanceMeters?.let { Text("${formatDecimal((it/1000).toFloat())} км") }
                 row.averageHr?.let { Text("$it уд/мин") }
-                if(row.sets.isNotEmpty()) Text("${row.sets.size} подходов")
+                if(sport!=FitnessSport.STRENGTH && row.sets.isNotEmpty()) Text("${row.sets.size} подходов")
             }
-            Text(row.observations.map { it.session.source.label() }.distinct().joinToString(" · "),
+            val sources=row.observations.map { it.session.source }.distinct()
+            val sourceSummary=listOf(row.primary.session.source.label())+
+                sources.filter { it!=row.primary.session.source }.map { it.label() }
+            Text(if(sourceSummary.size<=2) sourceSummary.joinToString(" · ") else sourceSummary.first()+" · ещё "+(sourceSummary.size-1),
                 style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(row.episode.fragmentKeys.isNotEmpty()) Text("Вложенные записи: "+row.episode.fragmentKeys.size,
                 style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -311,11 +344,19 @@ fun ArchiveCard(row: ArchiveEpisode, showDate: Boolean = false) {
                     if(g.activityTrainingLoad>0) StatRow("Нагрузка Garmin",formatDecimal(g.activityTrainingLoad))
                     g.zoneSeconds?.forEachIndexed { i,v -> StatRow("Зона Z${i+1}",secondsLabel(v.toLong())) }
                 }
-                row.sets.groupBy { it.exerciseName }.forEach { (exercise,sets) ->
-                    Text(exercise,style=MaterialTheme.typography.titleSmall)
-                    sets.sortedBy { it.setIndex }.forEach { s ->
-                        Text("Подход ${s.setIndex}: ${formatDecimal(s.weightKg)} кг × ${s.reps}",
-                            style=MaterialTheme.typography.bodyMedium)
+                ExpandableSection("Исходные записи · ${row.observations.size}","Источники и время начала") {
+                    row.observations.forEach { observation ->
+                        StatRow(observation.session.source.label(),formatTime(observation.session.startMillis)+
+                            (observation.trainingSeconds?.let { " · "+secondsLabel(it) } ?: ""))
+                    }
+                }
+                if(row.sets.isNotEmpty()) ExpandableSection("Подходы · ${row.sets.size}","Упражнения, повторения и вес") {
+                    row.sets.groupBy { it.exerciseName }.forEach { (exercise,sets) ->
+                        Text(exercise,style=MaterialTheme.typography.titleSmall)
+                        sets.sortedBy { it.setIndex }.forEach { s ->
+                            Text("Подход ${s.setIndex}: ${formatDecimal(s.weightKg)} кг × ${s.reps}",
+                                style=MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
                 if(row.countable && row.episode.ambiguous) Text("Совпадений для проверки: ${row.episode.possibleDuplicateKeys.size}. Записи не объединены.",
@@ -324,4 +365,20 @@ fun ArchiveCard(row: ArchiveEpisode, showDate: Boolean = false) {
             }
         }
     }
+}
+
+/** Display-only: don't repeat a default sport name, preserve custom workout names. */
+internal fun workoutCardTitle(sportLabel:String, rawTitle:String):String {
+    val title=rawTitle.trim()
+    return if(title.isBlank() || title.equals(sportLabel,ignoreCase=true)) sportLabel else title
+}
+
+private fun FitnessSport.icon():ImageVector=when(this) {
+    FitnessSport.RUN -> Icons.Filled.DirectionsRun
+    FitnessSport.CYCLE -> Icons.Filled.DirectionsBike
+    FitnessSport.SWIM -> Icons.Filled.Pool
+    FitnessSport.STRENGTH -> Icons.Filled.FitnessCenter
+    FitnessSport.WALK -> Icons.Filled.DirectionsWalk
+    FitnessSport.OTHER -> Icons.Filled.Sports
+    FitnessSport.UNKNOWN -> Icons.Filled.HelpOutline
 }

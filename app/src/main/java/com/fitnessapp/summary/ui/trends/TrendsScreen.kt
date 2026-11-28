@@ -37,6 +37,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -120,7 +124,7 @@ private val WINDOWS = listOf(
  */
 // FlowRow is still marked experimental in Compose Foundation 1.7 (BOM 2024.12.01), but
 // it is the layout for the window chips: they must wrap, not scroll off the edge.
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
     val today=rememberCurrentDate()
@@ -129,6 +133,11 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
     var smoothingName by rememberSaveable{mutableStateOf(TrendSmoothing.MEDIAN.name)}
     val smoothing=TrendSmoothing.entries.firstOrNull{it.name==smoothingName} ?: TrendSmoothing.MEDIAN
     var periodMenu by remember{mutableStateOf(false)}
+    var categoryMenu by remember{mutableStateOf(false)}
+    val categories=listOf("all" to "Обзор","activity" to "Активность","recovery" to "Восстановление","body" to "Тело",
+        "strength" to "Силовые","endurance" to "Выносливость")
+    val listState=rememberLazyListState()
+    val scope=rememberCoroutineScope()
     var retry by remember{mutableIntStateOf(0)}
     fun show(name:String)=category=="all" || category==name
     val windowDays = WINDOWS[windowIndex].first
@@ -241,27 +250,41 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
     CompositionLocalProvider(LocalTrendSmoothing provides smoothing) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Text("Тренды",style=MaterialTheme.typography.headlineMedium)
-            Box {
-                OutlinedButton(onClick={periodMenu=true},modifier=Modifier.fillMaxWidth()){Text("Период: "+WINDOWS[windowIndex].second+" ▾")}
-                DropdownMenu(expanded=periodMenu,onDismissRequest={periodMenu=false}) {
-                    WINDOWS.forEachIndexed { i,(_,label)->DropdownMenuItem(text={Text(label)},onClick={windowIndex=i;periodMenu=false}) }
+        item { Text("Тренды",style=MaterialTheme.typography.headlineMedium) }
+        stickyHeader {
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(vertical=4.dp),
+                verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        OutlinedButton(onClick={periodMenu=true},modifier=Modifier.fillMaxWidth()){
+                            Text("Период: "+WINDOWS[windowIndex].second+" ▾")
+                        }
+                        DropdownMenu(expanded=periodMenu,onDismissRequest={periodMenu=false}) {
+                            WINDOWS.forEachIndexed { i,(_,label)->DropdownMenuItem(text={Text(label)},onClick={
+                                windowIndex=i;periodMenu=false;scope.launch{listState.scrollToItem(0)}
+                            }) }
+                        }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        OutlinedButton(onClick={categoryMenu=true},modifier=Modifier.fillMaxWidth()){
+                            Text((categories.firstOrNull{it.first==category}?.second ?: "Обзор")+" ▾")
+                        }
+                        DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) {
+                            categories.forEach { (key,label)->DropdownMenuItem(text={Text(label)},onClick={
+                                category=key;categoryMenu=false;scope.launch{listState.scrollToItem(0)}
+                            }) }
+                        }
+                    }
                 }
-            }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                TrendSmoothing.entries.forEach{mode->
-                    FilterChip(selected=smoothing==mode,onClick={smoothingName=mode.name},
-                        label={Text(mode.label)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
-                }
-            }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                listOf("all" to "Обзор","activity" to "Активность","recovery" to "Восстановление","body" to "Тело",
-                    "strength" to "Силовые","endurance" to "Выносливость").forEach{(key,label)->
-                    FilterChip(selected=category==key,onClick={category=key},label={Text(label)},modifier=Modifier.heightIn(min=48.dp))
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    TrendSmoothing.entries.forEach{mode->
+                        FilterChip(selected=smoothing==mode,onClick={smoothingName=mode.name},
+                            label={Text(mode.label)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
+                    }
                 }
             }
         }

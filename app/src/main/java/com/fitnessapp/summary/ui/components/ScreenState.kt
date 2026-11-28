@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
@@ -102,12 +106,17 @@ fun DateNavigator(title:String,subtitle:String?=null,canGoForward:Boolean,previo
 fun ExpandableSection(title:String,summary:String,initiallyOpen:Boolean=false,content:@Composable ()->Unit) {
     var expanded by rememberSaveable {mutableStateOf(initiallyOpen)}
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        OutlinedCard(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp)) {
-                Text(title,style=MaterialTheme.typography.titleMedium)
-                Text(summary,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if(expanded)"Свернуть" else "Открыть",style=MaterialTheme.typography.labelLarge,
-                    color=MaterialTheme.colorScheme.primary,modifier=Modifier.padding(top=6.dp))
+        OutlinedCard(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()
+            .semantics { stateDescription=if(expanded) "Развёрнуто" else "Свернуто" },
+            colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+            Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(title,style=MaterialTheme.typography.titleMedium)
+                    Text(summary,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(if(expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,contentDescription=null,
+                    tint=MaterialTheme.colorScheme.primary)
             }
         }
         if(expanded)content()

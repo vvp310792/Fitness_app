@@ -1,6 +1,13 @@
 package com.fitnessapp.summary.ui.components
 
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -122,7 +129,7 @@ fun TrendChart(
     val baseline = ink.copy(alpha = 0.25f)
     val surface=MaterialTheme.colorScheme.surface
 
-    if (sorted.isEmpty()) {
+    if (sorted.isEmpty() && sortedSecondary.isEmpty()) {
         Text(
             text = "Нет данных за этот период.",
             style = MaterialTheme.typography.bodyMedium,
@@ -132,7 +139,8 @@ fun TrendChart(
         return
     }
 
-    val values = sorted.map { it.value }
+    val summarySeries = sorted.ifEmpty { sortedSecondary }
+    val values = summarySeries.map { it.value }
     var lo = minOf(values.min(), sortedSecondary.minOfOrNull { it.value } ?: values.min())
     var hi = maxOf(values.max(), sortedSecondary.maxOfOrNull { it.value } ?: values.max())
     band?.let { lo = min(lo, it.start); hi = max(hi, it.endInclusive) }
@@ -146,12 +154,19 @@ fun TrendChart(
 
     val spanDays = (toEpochDay - fromEpochDay).coerceAtLeast(1L)
     val span = spanDays.toFloat()
-    val latest=sorted.last()
+    val latest=summarySeries.last()
+    val dates=remember(sorted,sortedSecondary) { (sorted.map{it.epochDay}+sortedSecondary.map{it.epochDay}).distinct().sorted() }
     var selectedDay by remember(sorted,sortedSecondary,fromEpochDay,toEpochDay){mutableStateOf<Long?>(null)}
-    val selected=sorted.firstOrNull{it.epochDay==selectedDay} ?: latest
-    val selectedSecondary=sortedSecondary.firstOrNull{it.epochDay==selected.epochDay}
-    val spoken=(if(weeklyVolume)"Недельный объём. " else "График. ")+"Минимум "+formatValue(values.min())+", максимум "+formatValue(values.max())+
-        ", последнее измерение "+LocalDate.ofEpochDay(latest.epochDay)+": "+formatValue(latest.value)
+    val activeDay=selectedDay ?: latest.epochDay
+    val selectedPrimary=sorted.firstOrNull{it.epochDay==activeDay}
+    val selectedSecondary=sortedSecondary.firstOrNull{it.epochDay==activeDay}
+    val selected=selectedPrimary ?: selectedSecondary ?: latest
+    val selectedIndex=dates.indexOf(selected.epochDay)
+    val selectionLabel=(if(selectedDay==null)"Последнее: " else "Выбрано: ")+LocalDate.ofEpochDay(selected.epochDay)+" · "+
+        (if(selectedPrimary==null) "$secondaryLabel: " else "")+formatValue(selected.value)
+    val spoken=(if(weeklyVolume)"Недельный объём. " else "График. ")+
+        (if(sorted.isEmpty()) "$secondaryLabel. " else "")+"Минимум "+formatValue(values.min())+", максимум "+formatValue(values.max())+
+        ". "+selectionLabel
 
     // Round values inside the visible range, not the padded edges themselves: an axis
     // labelled "62,4 / 68,1 / 73,8" is arithmetically right and useless to read against.
@@ -180,12 +195,21 @@ fun TrendChart(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(height.dp).semantics { contentDescription=spoken }
-                .pointerInput(sorted,fromEpochDay,toEpochDay,gutterPx) {
+                .height((height * LocalDensity.current.fontScale.coerceIn(1f,1.5f)).dp)
+                .semantics { contentDescription=spoken }
+                .pointerInput(dates,fromEpochDay,toEpochDay,gutterPx) {
                     detectTapGestures { touch ->
                         val width=(size.width-gutterPx-5.dp.toPx()).coerceAtLeast(1f)
                         val day=fromEpochDay.toDouble()+((touch.x-gutterPx)/width).coerceIn(0f,1f)*span
-                        selectedDay=sorted.minByOrNull{abs(it.epochDay.toDouble()-day)}?.epochDay
+                        selectedDay=dates.minByOrNull{abs(it.toDouble()-day)}
+                    }
+                }
+                .pointerInput(dates,fromEpochDay,toEpochDay,gutterPx) {
+                    detectHorizontalDragGestures { change,_ ->
+                        change.consume()
+                        val width=(size.width-gutterPx-5.dp.toPx()).coerceAtLeast(1f)
+                        val day=fromEpochDay.toDouble()+((change.position.x-gutterPx)/width).coerceIn(0f,1f)*span
+                        selectedDay=dates.minByOrNull{abs(it.toDouble()-day)}
                     }
                 }
         ) {
@@ -310,6 +334,11 @@ fun TrendChart(
                     )
                 )
             }
+            // A secondary series can contain isolated points or be the only series.
+            sortedSecondary.forEach { point ->
+                drawCircle(color=accent.copy(alpha=0.65f),radius=2.dp.toPx(),
+                    center=Offset(x(point.epochDay),y(point.value)))
+            }
             if(hasSmooth) {
                 // Draw the trend LAST, with a thin background halo, so the
                 // median/mean remains visible above thousands of raw points.
@@ -320,7 +349,7 @@ fun TrendChart(
             if(selectedDay!=null) {
                 val sx=x(selected.epochDay)
                 drawLine(color=ink.copy(alpha=0.65f),start=Offset(sx,0f),end=Offset(sx,h),strokeWidth=1.dp.toPx())
-                drawCircle(color=accent,radius=5.dp.toPx(),center=Offset(sx,y(selected.value)))
+                selectedPrimary?.let{drawCircle(color=accent,radius=5.dp.toPx(),center=Offset(sx,y(it.value)))}
                 selectedSecondary?.let{drawCircle(color=accent.copy(alpha=0.65f),radius=4.dp.toPx(),center=Offset(sx,y(it.value)))}
             }
         }
@@ -341,18 +370,28 @@ fun TrendChart(
             Text("Мин. "+formatValue(values.min()),style=MaterialTheme.typography.labelMedium,color=ink)
             Text("Макс. "+formatValue(values.max()),style=MaterialTheme.typography.labelMedium,color=ink)
         }
-        Text((if(selectedDay==null)"Последнее: " else "Выбрано: ")+LocalDate.ofEpochDay(selected.epochDay)+" · "+formatValue(selected.value),
-            style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Bold)
-        selectedSecondary?.let{Text(secondaryLabel+": "+formatValue(it.value),style=MaterialTheme.typography.bodySmall)}
+        Text(selectionLabel,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Bold)
+        if(selectedPrimary!=null) selectedSecondary?.let{Text(secondaryLabel+": "+formatValue(it.value),style=MaterialTheme.typography.bodySmall)}
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            IconButton(enabled=selectedIndex>0,onClick={selectedDay=dates[selectedIndex-1]}) {
+                Icon(Icons.Filled.ChevronLeft,contentDescription="Предыдущее измерение")
+            }
+            Text((if(weeklyVolume) "Недели: " else "Даты с измерениями: ")+dates.size+
+                " · "+(selectedIndex+1)+"/"+dates.size,
+                style=MaterialTheme.typography.labelMedium,color=ink,modifier=Modifier.weight(1f))
+            IconButton(enabled=selectedIndex<dates.lastIndex,onClick={selectedDay=dates[selectedIndex+1]}) {
+                Icon(Icons.Filled.ChevronRight,contentDescription="Следующее измерение")
+            }
+        }
         if(weeklyVolume || hasSmooth || sortedSecondary.isNotEmpty())Text(buildString {
             if(weeklyVolume) {
                 append("Столбцы — километры за неделю. ")
                 if(hasSmooth)append("Яркая линия — скользящее среднее ("+smoothWindowDays+" дн.), включая недели без тренировок. ")
             } else if(hasSmooth)append("Точки — измерения, яркая линия — "+smoothing.description+" ("+smoothWindowDays+" дн.). ")
             if(hasTrendBridges)append("Точечный мост — разрыв истории, не измерение. ")
-            if(sortedSecondary.isNotEmpty())append("Тонкий пунктир — "+secondaryLabel.lowercase()+".")
+            if(sortedSecondary.isNotEmpty())append("Пунктир и малые точки — "+secondaryLabel.lowercase()+".")
         },style=MaterialTheme.typography.bodySmall,color=ink)
-        Text(if(weeklyVolume)"Нажмите на график для километража выбранной недели." else if(hasSmooth)"Нажмите на график для исходного измерения." else "Нажмите на график для значения. Пропуски исходных измерений не заполняются.",
+        Text(if(weeklyVolume)"Нажмите, проведите вдоль графика или используйте стрелки для выбора недели." else "Нажмите, проведите вдоль графика или используйте стрелки для выбора измерения. Пропуски не заполняются.",
             style=MaterialTheme.typography.bodySmall,color=ink)
     }
 }

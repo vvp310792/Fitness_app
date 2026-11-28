@@ -99,15 +99,22 @@ fun SettingsScreen(app: FitnessSummaryApp) {
         item { AccountSection(app) }
         item { ServerSnapshotPanel(app) }
         item(key="connections") { ExpandableSection("Источники данных","Health Connect, Garmin, весы и синхронизация") {
-            HealthConnectSection(app);SyncSection(app);GarminSection(app);ScaleSection(app)
+            ExpandableSection("Разрешения Health Connect","Чтение и доступ к истории") { HealthConnectSection(app) }
+            ExpandableSection("Обновление Health Connect","Локальные данные и отправка копии") { SyncSection(app) }
+            ExpandableSection("Garmin Connect","Аккаунт и история часов") { GarminSection(app) }
+            ExpandableSection("Весы Zepp Life","Подключение и измерения") { ScaleSection(app) }
         } }
         item(key="history") { ExpandableSection("Импорт истории","GymUp, Strava и Google Fit") {
-            StrengthSection(app);StravaSection(app);GoogleFitSection(app)
+            ExpandableSection("GymUp","Силовой журнал и подходы") { StrengthSection(app) }
+            ExpandableSection("Strava","История занятий") { StravaSection(app) }
+            ExpandableSection("Google Fit","История дневных показателей") { GoogleFitSection(app) }
         } }
         item(key="zones") { ExpandableSection("Пульсовые зоны","Настройки интенсивности тренировок") { HeartRateZoneSection(app) } }
         item(key="updates") { ExpandableSection("Обновления","Версия приложения и установка") { UpdateSection() } }
         item(key="diagnostics") { ExpandableSection("Диагностика и экспорт","Логи, экспорт и сведения о приложении") {
-            LogsSection();ExportSection(app);AboutSection()
+            ExpandableSection("Журнал ошибок","Последние события и полный файл диагностики") { LogsSection() }
+            ExpandableSection("Экспорт данных","Файл содержит личные показатели; передавайте только доверенным получателям") { ExportSection(app) }
+            ExpandableSection("О Fitness App","Источники, правила и ограничения") { AboutSection() }
         } }
     }
 }
@@ -214,20 +221,15 @@ private fun HealthConnectSection(app: FitnessSummaryApp) {
                 val historyGranted = app.healthConnect.historyPermission in granted
                 val backgroundGranted = app.healthConnect.backgroundPermission in granted
                 if (!historyGranted || !backgroundGranted) {
-                    Text(
-                        text = buildString {
-                            if (!historyGranted) {
-                                append("Нет доступа к прошлым данным — Health Connect отдаёт только последние 30 дней, ")
-                                append("молча, каким бы диапазон ни был. ")
-                            }
-                            if (!backgroundGranted) {
-                                append("Нет чтения в фоне — долгая загрузка истории оборвётся, как только вы уйдёте с экрана.")
-                            }
-                        }.trim(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.calories,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
+                    Text(buildList {
+                        if (!historyGranted) add("История: доступ ограничен")
+                        if (!backgroundGranted) add("Фоновое чтение: не разрешено")
+                    }.joinToString(" · "),style=MaterialTheme.typography.bodyMedium,
+                        color=warningTextColor(),modifier=Modifier.padding(top=6.dp))
+                    ExpandableSection("Что ограничено","Как разрешения влияют на полноту данных") {
+                        if (!historyGranted) Text("Без доступа к прошлым данным Health Connect может возвращать только последние 30 дней.")
+                        if (!backgroundGranted) Text("Без фонового чтения загрузка истории может прерваться после выхода с экрана.")
+                    }
                 }
 
                 if (granted.size < total) {
@@ -756,7 +758,7 @@ private fun LogEntryLine(entry: AppLog.Entry) {
     val palette = metricPalette()
     val color = when (entry.level) {
         AppLog.Level.ERROR -> MaterialTheme.colorScheme.error
-        AppLog.Level.WARN -> palette.calories
+        AppLog.Level.WARN -> warningTextColor()
         AppLog.Level.INFO -> MaterialTheme.colorScheme.onSurface
         AppLog.Level.DEBUG -> MaterialTheme.colorScheme.onSurfaceVariant
     }
