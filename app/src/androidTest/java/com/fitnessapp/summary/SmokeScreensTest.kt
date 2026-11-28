@@ -133,13 +133,15 @@ class SmokeScreensTest {
         if(nodes.isEmpty())return
         val body=nodes.indices.maxBy{nodes[it].size.height}
         for((i,label) in listOf("Источники данных","Импорт истории","Пульсовые зоны","Обновления","Диагностика и экспорт").withIndex()) {
-            list[body].performScrollToNode(hasText(label))
-            compose.onNode(hasText(label)).performClick()
+            val collapsed = hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Свернуто")
+            val expanded = hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Развёрнуто")
+            list[body].performScrollToNode(collapsed)
+            compose.onNode(collapsed).performClick()
             compose.waitForIdle()
             shot("${prefix}_expanded_$i")
-            // Restore one group at a time, including at large font scales.
-            list[body].performScrollToNode(hasText(label))
-            compose.onNode(hasText(label)).performClick()
+            // Match the disclosure state, not a same-named nested section.
+            list[body].performScrollToNode(expanded)
+            compose.onNode(expanded).performClick()
             compose.waitForIdle()
         }
     }
