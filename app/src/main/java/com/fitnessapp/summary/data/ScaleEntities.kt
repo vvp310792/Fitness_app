@@ -103,6 +103,12 @@ interface ScaleMeasurementDao {
     @Query("SELECT MAX(timestampMillis) FROM scale_measurements WHERE source = :source")
     suspend fun latestTimestampForSource(source: String): Long?
 
+    @Query("SELECT * FROM scale_measurements WHERE timestampMillis BETWEEN :fromMillis AND :toMillis")
+    suspend fun measurementsBetween(fromMillis: Long, toMillis: Long): List<ScaleMeasurement>
+
+    @Query("SELECT source, CASE WHEN source = 'health_connect' THEN deviceId ELSE '' END AS origin, COUNT(*) AS recordCount, MAX(timestampMillis) AS latestMillis FROM scale_measurements GROUP BY source, CASE WHEN source = 'health_connect' THEN deviceId ELSE '' END ORDER BY latestMillis DESC")
+    fun observeSourceCoverage(): Flow<List<ScaleSourceCoverage>>
+
     /** Instants already stored in a window, with their source - to keep two sources from storing one weigh-in twice. */
     @Query("SELECT timestampMillis, source FROM scale_measurements WHERE timestampMillis BETWEEN :fromMillis AND :toMillis")
     suspend fun stampsBetween(fromMillis: Long, toMillis: Long): List<SourceStamp>
@@ -136,4 +142,11 @@ data class SourceStamp(
 data class UploadedStamp(
     val timestampMillis: Long,
     val garminUploadedAtMillis: Long
+)
+
+data class ScaleSourceCoverage(
+    val source: String,
+    val origin: String,
+    val recordCount: Int,
+    val latestMillis: Long
 )

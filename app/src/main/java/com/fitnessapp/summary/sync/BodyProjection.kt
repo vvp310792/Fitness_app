@@ -13,7 +13,8 @@ data class BodyDay(
     val source: String,
     val measuredAt: Long? = null,
     val scale: ScaleMeasurement? = null,
-    val garmin: GarminBodyComposition? = null
+    val garmin: GarminBodyComposition? = null,
+    val matchingWeightSources: Set<String> = emptySet()
 ) {
     val weightGrams: Int get() = scale?.weightGrams ?: garmin?.weightGrams ?: 0
     val fatPercent: Float get() = scale?.bodyFatPercent ?: garmin?.bodyFatPercent ?: 0f
@@ -134,8 +135,11 @@ object BodyProjection {
             val candidates=day.filter { rank(it.source)==bestRank }
             val latest=candidates.sortedWith(compareByDescending<BodyDay> { it.measuredAt ?: Long.MIN_VALUE }
                 .thenByDescending { it.richness }).first()
-            candidates.filter { it.weightGrams==latest.weightGrams &&
+            val selected = candidates.filter { it.weightGrams==latest.weightGrams &&
                 (it.measuredAt==latest.measuredAt || it.measuredAt==null) }
                 .maxByOrNull { it.richness }?.takeIf { it.richness>latest.richness } ?: latest
+            val matches = day.filter { it.weightGrams == selected.weightGrams }
+                .map { it.source }.toSet() - selected.source
+            selected.copy(matchingWeightSources = matches)
         }.sortedBy { it.day }
 }

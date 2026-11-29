@@ -16,6 +16,7 @@ class MainActivity : ComponentActivity() {
         val app = application as FitnessSummaryApp
         app.snapshotSync.ensurePeriodic()
         app.snapshotSync.enqueueNow()
+        app.launchPersistent { app.scaleSync.refreshForeground() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,10 +39,9 @@ class MainActivity : ComponentActivity() {
             if (app.garminAuth.isLoggedIn) {
                 app.garminSync.syncRecent()
             }
-            // After Garmin, so a weigh-in pushed to Garmin here is re-read in the same run.
-            // Runs whenever there is any scale source: weight readable from Health Connect
-            // (Zepp Life -> Google Fit -> Health Connect) or a Zepp Life login.
-            if (app.scaleSync.hasAnySource()) {
+            // The foreground weight read is independent of Garmin.
+            // Keep the existing opt-in upload on a cold start.
+            if (app.garminAuth.isLoggedIn && app.scaleSync.uploadToGarmin && app.scaleSync.hasAnySource()) {
                 app.scaleSync.sync()
             }
         }

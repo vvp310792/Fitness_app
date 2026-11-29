@@ -1745,6 +1745,7 @@ private fun ScaleSection(app: FitnessSummaryApp) {
     val syncState by app.scaleSync.state.collectAsState()
     val count by remember { app.database.scaleMeasurementDao().observeCount() }.collectAsState(initial = 0)
     val latest by remember { app.database.scaleMeasurementDao().observeLatest() }.collectAsState(initial = null)
+    val coverage by remember { app.database.scaleMeasurementDao().observeSourceCoverage() }.collectAsState(initial = emptyList())
     val palette = metricPalette()
 
     InfoCard(title = "Весы · вес и состав тела") {
@@ -1812,7 +1813,7 @@ private fun ScaleSection(app: FitnessSummaryApp) {
                     "(и жира, если есть).\n" +
                     "4. Встать на весы, открыть Zepp Life, затем Google Fit — данные доезжают до " +
                     "Health Connect с задержкой до нескольких часов.\n" +
-                    "5. Здесь — «Разрешить чтение веса», затем «Синхронизировать».\n" +
+                    "5. Здесь — «Разрешить чтение веса», затем «Синхронизировать». При возврате в Fitness App чтение веса запускается отдельно от Garmin.\n" +
                     "Google Fit передаёт из Zepp Life вес и обычно процент жира; остальные показатели " +
                     "состава тела по этому пути не проходят.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -1827,6 +1828,22 @@ private fun ScaleSection(app: FitnessSummaryApp) {
                 "Последнее",
                 String.format(java.util.Locale.getDefault(), "%.1f кг", m.weightKg) + " · " + formatDateTime(m.timestampMillis)
             )
+        }
+
+        ExpandableSection("Свежесть источников веса", "Последние сохранённые измерения по источникам") {
+            if (coverage.isEmpty()) Text("Измерения ещё не сохранены.")
+            coverage.forEach { row ->
+                val label = when (row.source) {
+                    com.fitnessapp.summary.data.ScaleMeasurement.SOURCE_ZEPP -> "Zepp Life · прямой вход Xiaomi"
+                    com.fitnessapp.summary.data.ScaleMeasurement.SOURCE_ZEPP_FILE -> "Zepp Life · импорт файла"
+                    com.fitnessapp.summary.data.ScaleMeasurement.SOURCE_HEALTH_CONNECT ->
+                        "Health Connect · " + appName(row.origin).ifBlank { "источник не указан" }
+                    else -> row.source
+                }
+                StatRow(label, formatDateTime(row.latestMillis) + " · " + row.recordCount)
+            }
+            Text("Дата сохранённой записи не подтверждает свежесть облачного профиля. При входе через Google не используйте другой Xiaomi-аккаунт вместо действующего профиля Zepp Life.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         when (val state = syncState) {
@@ -1852,7 +1869,7 @@ private fun ScaleSection(app: FitnessSummaryApp) {
                     Text(
                         text = it,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1912,7 +1929,7 @@ private fun ScaleSection(app: FitnessSummaryApp) {
                     "1. Zepp Life → Профиль → ⚙ Настройки → Аккаунт и безопасность → Экспорт данных.\n" +
                     "2. На почту аккаунта придёт архив .zip и пароль к нему — сохраните архив в телефон.\n" +
                     "3. Введите пароль ниже и выберите этот .zip (или файл BODY_*.csv, если распаковали сами).\n" +
-                    "Взвешивания, которые уже есть, не задвоятся — ни здесь, ни в Garmin. Из выгрузки " +
+                    "Совпадающие измерения сверяются по времени и весу. Из выгрузки " +
                     "приходят вес, ИМТ, жир, вода, костная масса, мышечная масса, базовый обмен и " +
                     "висцеральный жир; белка, оценки тела и импеданса в файле нет.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -2001,7 +2018,7 @@ private fun ZeppLoginBlock(app: FitnessSummaryApp, scope: kotlinx.coroutines.Cor
         text = "Чтение из облака Zepp Life по аккаунту Xiaomi даёт полный состав тела (белок, " +
             "оценка тела, импеданс), но не обязательно: вес и жир приходят и через Health Connect. " +
             "Внимание: вход здесь разлогинит Zepp Life на телефоне — Xiaomi держит одну сессию на " +
-            "приложение. Аккаунт с двухфакторной защитой или капчей войти отсюда не сможет.",
+            "приложение. Эта форма не поддерживает вход Google. Если ваш профиль создан через Google, не заменяйте его другим аккаунтом Xiaomi: используйте разрешённый экспорт из текущего профиля или Health Connect. Аккаунт с двухфакторной защитой или капчей войти отсюда не сможет.",
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
