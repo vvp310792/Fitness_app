@@ -113,8 +113,9 @@ class InboxApplier(
         val table = doc.getString("table")
         if (op == "mirror") {
             // Re-upload on request: the reader found the cloud copy damaged or edited by hand.
-            mirror.pushChanged(uid, table?.takeIf { it.isNotBlank() }?.let { setOf(it) }, force = true)
-            return Outcome(true, "ok: зеркало обновлено")
+            val published = mirror.pushChanged(uid, table?.takeIf { it.isNotBlank() }?.let { setOf(it) }, force = true)
+            return if (published) Outcome(true, "ok: зеркало обновлено")
+            else Outcome(false, "ошибка: публикация зеркала не подтверждена")
         }
         if (op == OP_GYMUP_BACKUP) return applyGymBackup(doc)
         val parsed = MirrorLayout.parseOp(op, table, doc.getString("rowJson"), doc.getString("keyJson"))

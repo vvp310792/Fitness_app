@@ -7,6 +7,7 @@ import com.fitnessapp.summary.data.AppDatabase
 import com.fitnessapp.summary.debug.AppLog
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,7 +52,10 @@ class CloudMirror(context: Context, private val database: AppDatabase) {
     private var observer: InvalidationTracker.Observer? = null
     private var startJob: Job? = null
     private var pending: Job? = null
-    private val dirty = mutableSetOf<String>()
+    // All queue state is guarded by this instance's monitor. The network upload
+    // itself is guarded separately by pushLock; never hold the monitor while awaiting it.
+    private val dirty = MirrorPendingTables()
+    private var generation = 0L
     private var uid: String? = null
 
     /**
@@ -64,41 +68,80 @@ class CloudMirror(context: Context, private val database: AppDatabase) {
         if (this.uid == uid) return
         stop()
         this.uid = uid
+        val session = generation
         startJob = scope.launch {
-            // Observer goes first: rows written during the long first upload still get a pass.
-            // Table names come from sqlite_master because the Observer constructor throws on a
-            // name Room does not know.
+            // Register the observer before the first upload. Registration is guarded
+            // so a stopped account cannot leave its observer installed.
             val tables = mirroredTables().toTypedArray()
-            if (tables.isNotEmpty()) {
-                val obs = object : InvalidationTracker.Observer(tables) {
-                    override fun onInvalidated(tables: Set<String>) = schedule(uid, tables)
+            synchronized(this@CloudMirror) {
+                if (generation != session || this@CloudMirror.uid != uid) return@launch
+                if (tables.isNotEmpty()) {
+                    val obs = object : InvalidationTracker.Observer(tables) {
+                        override fun onInvalidated(tables: Set<String>) {
+                            // Room may call this while holding its observer lock. Do not
+                            // acquire our lifecycle monitor from that callback.
+                            val changed = tables.toSet()
+                            scope.launch { schedule(uid, session, changed) }
+                        }
+                    }
+                    observer = obs
+                    database.invalidationTracker.addObserver(obs)
                 }
-                observer = obs
-                database.invalidationTracker.addObserver(obs)
             }
-            pushChanged(uid)
+            if (!pushChanged(uid)) schedule(uid, session, tables.toSet())
         }
     }
 
     @Synchronized
     fun stop() {
+        generation++
         startJob?.cancel()
         startJob = null
         observer?.let { database.invalidationTracker.removeObserver(it) }
         observer = null
         pending?.cancel()
         pending = null
-        synchronized(dirty) { dirty.clear() }
+        dirty.clear()
         uid = null
     }
 
-    private fun schedule(uid: String, tables: Set<String>) {
-        synchronized(dirty) { dirty += tables.filter { MirrorLayout.isMirrored(it) } }
-        pending?.cancel()
-        pending = scope.launch {
-            delay(DEBOUNCE_MILLIS)
-            val batch = synchronized(dirty) { dirty.toSet().also { dirty.clear() } }
-            if (batch.isNotEmpty()) pushChanged(uid, batch)
+    /**
+     * Coalesce changes into one worker. Invalidation must never cancel a running
+     * upload: data documents may already be committed while the manifest is not.
+     * Changes arriving during an upload remain queued for the next pass.
+     */
+    @Synchronized
+    private fun schedule(uid: String, session: Long, tables: Set<String>) {
+        if (this.uid != uid || generation != session) return
+        dirty.add(tables.filter { MirrorLayout.isMirrored(it) })
+        if (pending != null || dirty.isEmpty()) return
+        pending = scope.launch { drain(uid, session) }
+    }
+
+    private suspend fun drain(uid: String, session: Long) {
+        var waitMillis = DEBOUNCE_MILLIS
+        while (true) {
+            delay(waitMillis)
+            val batch = synchronized(this) {
+                if (generation != session || this.uid != uid) return
+                if (dirty.isEmpty()) {
+                    pending = null
+                    return
+                }
+                dirty.take()
+            }
+            val success = pushChanged(uid, batch)
+            synchronized(this) {
+                if (generation != session || this.uid != uid) return
+                dirty.finish(batch, success)
+                // Check emptiness and release the worker slot atomically, so an
+                // invalidation cannot be stranded as the worker exits.
+                if (dirty.isEmpty()) {
+                    pending = null
+                    return
+                }
+            }
+            waitMillis = if (success) DEBOUNCE_MILLIS else RETRY_MILLIS
         }
     }
 
@@ -110,7 +153,7 @@ class CloudMirror(context: Context, private val database: AppDatabase) {
      * A hash is remembered only after its write succeeded, so a failed pass is simply retried
      * by the next one; nothing is ever marked uploaded that is not in the cloud.
      */
-    suspend fun pushChanged(uid: String, tables: Set<String>? = null, force: Boolean = false) {
+    suspend fun pushChanged(uid: String, tables: Set<String>? = null, force: Boolean = false): Boolean =
         pushLock.withLock {
             try {
                 resetIfOtherUser(uid)
@@ -125,11 +168,15 @@ class CloudMirror(context: Context, private val database: AppDatabase) {
                 }
                 writeMeta(uid, all)
                 AppLog.i(TAG, "Зеркало: таблиц ${targets.size}, записано документов $written, удалено $deleted")
+                true
+            } catch (e: CancellationException) {
+                // Only lifecycle stop/sign-out may cancel this worker.
+                throw e
             } catch (e: Exception) {
                 AppLog.e(TAG, "Зеркало не выгрузилось", e)
+                false
             }
         }
-    }
 
     private suspend fun pushTable(uid: String, table: String, force: Boolean): Pair<Int, Int> {
         val months = readMonths(table)
@@ -326,6 +373,7 @@ class CloudMirror(context: Context, private val database: AppDatabase) {
 
         /** Quiet period before touched tables are re-uploaded. */
         const val DEBOUNCE_MILLIS = 60_000L
+        const val RETRY_MILLIS = 180_000L
         const val WRITE_TIMEOUT_MILLIS = 60_000L
     }
 }
