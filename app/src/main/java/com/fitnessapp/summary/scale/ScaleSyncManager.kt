@@ -15,12 +15,14 @@ import com.fitnessapp.summary.health.HealthConnectScaleReader
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import kotlin.math.abs
 
 /**
  * The scale pipeline: weigh-ins -> `scale_measurements` -> (optionally) Garmin.
@@ -42,10 +44,8 @@ import kotlin.math.abs
  *   some accounts. One-shot, user-picked, and deduplicated like everything else.
  *
  * With both active the same step onto the scale arrives twice at slightly different
- * timestamps (Google Fit re-stamps to the second). A row within [DUPLICATE_WINDOW] of one
- * already stored from the *other* source is dropped, first come first served, so the
- * table - and Garmin - see each weigh-in once. Re-storing a row preserves its upload
- * stamp: a REPLACE upsert would otherwise reset it and re-push the history every time.
+ * timestamps (Google Fit re-stamps to the second). The merge checks both time
+ * and weight before treating cross-source records as duplicates and preserves upload stamps.
  *
  * **Push** - only if "Отправлять в Garmin" is on and Garmin is logged in. Before
  * uploading, Garmin is asked which weigh-in instants it already holds, so a reading that
@@ -86,6 +86,7 @@ class ScaleSyncManager(
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("scale_sync", Context.MODE_PRIVATE)
 
+    private val syncMutex = Mutex()
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -102,7 +103,34 @@ class ScaleSyncManager(
     /** Anything to sync from at all - decides whether the start-up sync runs. */
     suspend fun hasAnySource(): Boolean = healthConnectReadable() || zeppTokens.isLoggedIn
 
-    suspend fun sync(): State {
+    suspend fun sync(): State = syncMutex.withLock { guardedSync(allowUpload = true) }
+
+    /** On return from Zepp/Health Connect: read immediately, independently of Garmin.
+     * A foreground refresh never writes to Garmin and coalesces overlapping requests. */
+    suspend fun refreshForeground(): State {
+        if (!syncMutex.tryLock()) return _state.value
+        return try {
+            if (hasAnySource()) guardedSync(allowUpload = false) else _state.value
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w("ScaleSyncManager", "Не удалось проверить источник веса", e)
+            State.Failed("Не удалось проверить источник веса").also { _state.value = it }
+        } finally {
+            syncMutex.unlock()
+        }
+    }
+
+    private suspend fun guardedSync(allowUpload: Boolean): State = try {
+        syncInternal(allowUpload)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLog.w("ScaleSyncManager", "Синхронизация веса не завершена", e)
+        State.Failed("Не удалось завершить обновление веса; сохранённые измерения остаются").also { _state.value = it }
+    }
+
+    private suspend fun syncInternal(allowUpload: Boolean): State {
         val fromHealthConnect = healthConnectReadable()
         val fromZepp = zeppTokens.isLoggedIn
         if (!fromHealthConnect && !fromZepp) {
@@ -114,6 +142,7 @@ class ScaleSyncManager(
         AppLog.i("ScaleSyncManager", "Синк весов начат (Health Connect=$fromHealthConnect, Zepp=$fromZepp)")
         val dao = database.scaleMeasurementDao()
         val problems = ArrayList<String>()
+        val sourceNotes = ArrayList<String>()
         var newRows = 0
 
         // ---- 1. pull: Health Connect ------------------------------------------------
@@ -127,6 +156,7 @@ class ScaleSyncManager(
                 problems += "Health Connect не отдал вес"
             } else {
                 newRows += store(rows)
+                sourceNotes += weightReadNote("Health Connect", rows.maxOfOrNull { it.timestampMillis }, latest)
                 AppLog.i("ScaleSyncManager", "Health Connect: взвешиваний в окне ${rows.size}")
             }
         }
@@ -134,13 +164,22 @@ class ScaleSyncManager(
         // ---- 1b. pull: Zepp Life cloud -----------------------------------------------
         if (fromZepp) {
             _state.value = State.Running("Читаю взвешивания из Zepp Life...")
-            val since = dao.latestTimestampForSource(ScaleMeasurement.SOURCE_ZEPP) ?: 0L
+            val latest = dao.latestTimestampForSource(ScaleMeasurement.SOURCE_ZEPP)
+            val since = ((latest ?: 0L) - HC_RESYNC_OVERLAP.toMillis()).coerceAtLeast(0L)
             when (val fetch = zeppApi.weighIns(since)) {
                 is GarminFetch.Ok -> {
                     newRows += store(fetch.value)
-                    AppLog.i("ScaleSyncManager", "Zepp Life: новых взвешиваний ${fetch.value.size}")
+                    val received = fetch.value.maxOfOrNull { it.timestampMillis }
+                    sourceNotes += weightReadNote("Zepp Life (Xiaomi)", received, latest)
+                    val other = dao.latestTimestampForSource(ScaleMeasurement.SOURCE_HEALTH_CONNECT)
+                    if (received != null && other != null && other - received > Duration.ofDays(30).toMillis()) {
+                        sourceNotes += "Прямой профиль Zepp заметно старее Health Connect. Проверьте способ входа."
+                    }
+                    AppLog.i("ScaleSyncManager", "Zepp Life: взвешиваний в окне ${fetch.value.size}")
                 }
-                GarminFetch.NoData -> Unit
+                GarminFetch.NoData -> {
+                    sourceNotes += weightReadNote("Zepp Life (Xiaomi)", null, latest)
+                }
                 is GarminFetch.Failed -> {
                     AppLog.w("ScaleSyncManager", "Zepp Life не отдал взвешивания: ${fetch.reason}")
                     problems += "Zepp Life: ${fetch.reason}"
@@ -154,12 +193,13 @@ class ScaleSyncManager(
         }
 
         // ---- 2. push -------------------------------------------------------------
-        val push = pushPendingToGarmin()
+        val push = if (allowUpload) pushPendingToGarmin() else PushOutcome(pending = dao.pendingGarminUpload().size)
         if (push.abortReason != null) {
             return State.Failed(push.abortReason).also { _state.value = it }
         }
         if (push.deferReason != null) {
-            return State.Success(newRows, 0, push.pending, System.currentTimeMillis(), push.deferReason)
+            return State.Success(newRows, 0, push.pending, System.currentTimeMillis(),
+                (sourceNotes + problems + push.deferReason).joinToString("; "))
                 .also { _state.value = it }
         }
         val uploaded = push.uploaded
@@ -173,7 +213,7 @@ class ScaleSyncManager(
         )
         return State.Success(
             newRows, uploaded, stillPending, System.currentTimeMillis(),
-            problems.takeIf { it.isNotEmpty() }?.joinToString("; ")
+            (sourceNotes + problems).takeIf { it.isNotEmpty() }?.joinToString("; ")
         ).also { _state.value = it }
     }
 
@@ -188,7 +228,10 @@ class ScaleSyncManager(
      * duplicated - and then handed to the same Garmin push, which asks Garmin first what it
      * already has. Importing the same file twice is therefore a no-op, by construction.
      */
-    suspend fun importFrom(uri: Uri, password: String?): State {
+    suspend fun importFrom(uri: Uri, password: String?): State =
+        syncMutex.withLock { importInternal(uri, password) }
+
+    private suspend fun importInternal(uri: Uri, password: String?): State {
         _state.value = State.Running("Читаю файл выгрузки...")
         val parsed = withContext(Dispatchers.IO) {
             try {
@@ -329,23 +372,16 @@ class ScaleSyncManager(
         if (rows.isEmpty()) return 0
         val dao = database.scaleMeasurementDao()
         val window = DUPLICATE_WINDOW.toMillis()
-        val existing = dao.stampsBetween(
+        val existing = dao.measurementsBetween(
             rows.minOf { it.timestampMillis } - window,
             rows.maxOf { it.timestampMillis } + window
         )
-        val exactKeys = existing.map { it.timestampMillis }.toHashSet()
-        val uploaded = dao.uploadedTimestamps().associate { it.timestampMillis to it.garminUploadedAtMillis }
-
-        val kept = rows.filter { row ->
-            row.timestampMillis in exactKeys || existing.none { other ->
-                other.source != row.source && abs(other.timestampMillis - row.timestampMillis) <= window
-            }
+        val plan = planScaleMerge(existing, rows, window)
+        if (plan.duplicates > 0 || plan.conflicts > 0) {
+            AppLog.i("ScaleSyncManager", "Сверка веса: совпадений=${plan.duplicates}, конфликтов времени=${plan.conflicts}")
         }
-        val dropped = rows.size - kept.size
-        if (dropped > 0) AppLog.d("ScaleSyncManager", "Пропущено как дубликаты другого источника: $dropped")
-
-        dao.upsertAll(kept.map { it.copy(garminUploadedAtMillis = uploaded[it.timestampMillis] ?: 0L) })
-        return kept.count { it.timestampMillis !in exactKeys }
+        if (plan.upserts.isNotEmpty()) dao.upsertAll(plan.upserts)
+        return plan.added
     }
 
     private companion object {

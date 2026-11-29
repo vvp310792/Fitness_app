@@ -470,7 +470,10 @@ fun TrendsScreen(app:FitnessSummaryApp,onSettings:()->Unit={}) {
             trendCard(muscleTitle,values.filter { it.muscleGrams>0 }.map { TrendPoint(it.day,it.muscleGrams/1000f) },fromEpoch,toEpoch,palette.weight,smoothWindow,maxGapDays=30,sourceLabel=source) { formatDecimal(it) }
         }
         if (weightPoints.isNotEmpty()) trendCard("Вес, кг", weightPoints, fromEpoch, toEpoch, palette.weight, smoothWindow,maxGapDays=30,
-            sourceLabel=bodyDays.map{it.source}.distinct().joinToString(" / ")) { formatDecimal(it) }
+            sourceLabel=bodyDays.map{it.source}.distinct().joinToString(" / "),
+            footnote=bodyDays.flatMap{it.matchingWeightSources}.distinct().takeIf{it.isNotEmpty()}?.let{
+                "Такие же значения за отдельные дни есть также в: "+it.joinToString(" / ")+". Совпадение не доказывает первоисточник."
+            }) { formatDecimal(it) }
 
         }
         if(show("endurance")) {
