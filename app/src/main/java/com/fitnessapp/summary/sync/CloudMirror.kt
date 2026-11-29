@@ -77,7 +77,12 @@ class CloudMirror(context: Context, private val database: AppDatabase) {
                 if (generation != session || this@CloudMirror.uid != uid) return@launch
                 if (tables.isNotEmpty()) {
                     val obs = object : InvalidationTracker.Observer(tables) {
-                        override fun onInvalidated(tables: Set<String>) = schedule(uid, session, tables)
+                        override fun onInvalidated(tables: Set<String>) {
+                            // Room may call this while holding its observer lock. Do not
+                            // acquire our lifecycle monitor from that callback.
+                            val changed = tables.toSet()
+                            scope.launch { schedule(uid, session, changed) }
+                        }
                     }
                     observer = obs
                     database.invalidationTracker.addObserver(obs)
