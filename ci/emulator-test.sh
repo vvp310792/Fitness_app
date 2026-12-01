@@ -24,6 +24,7 @@ adb shell am instrument -w -r \
 
 adb pull /sdcard/Android/data/com.fitnessapp.summary/files/shots "$OUT/" || true
 adb pull /sdcard/Android/data/com.fitnessapp.summary/files/trend-regression "$OUT/" || true
+adb pull /sdcard/Android/data/com.fitnessapp.summary/files/nutrition-flow "$OUT/" || true
 
 # Снимки прокрутки, побайтно равные базовому, значат «свайп ушёл мимо» (так было с жестом
 # по onRoot — он попадал в нижнюю навигацию). Прогон не валим: экраны всё равно отрисованы,
@@ -50,7 +51,7 @@ if grep -q "FAILURES!!!" "$OUT/instrument.txt" || ! grep -q "^OK (" "$OUT/instru
 fi
 echo "Тест на эмуляторе прошёл"
 
-# Repeat the real five-tab screen walk, not just a single composable, with
+# Repeat the real screen walk, not just a single composable, with
 # system night mode and a larger font. Each run has independent artifacts.
 run_ui_variant() {
   local name="$1" night="$2" font="$3"

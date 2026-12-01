@@ -156,7 +156,7 @@ object WorkoutLogParser {
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
         return try {
-            strictUtf8.decode(java.nio.ByteBuffer.wrap(bytes)).toString().removePrefix("﻿")
+            strictUtf8.decode(java.nio.ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
         } catch (e: Exception) {
             AppLog.d("WorkoutLogParser", "Файл не в UTF-8, читаю как windows-1251")
             String(bytes, WINDOWS_1251)

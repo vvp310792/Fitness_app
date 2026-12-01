@@ -1,0 +1,22 @@
+# Separate user service template. Review paths before installing; never replace another unit.
+[Unit]
+Description=Private Fitness Nutrition API
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/mnt/18T/claude_vvp/fitness_app/nutrition_service
+EnvironmentFile=/mnt/18T/claude_vvp/fitness_app/nutrition_private/server.env
+ExecStart=/mnt/18T/claude_vvp/fitness_app/nutrition_service/.venv/bin/python -m server.nutrition serve --host 127.0.0.1 --port 8174
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/mnt/18T/claude_vvp/fitness_app/nutrition_private
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

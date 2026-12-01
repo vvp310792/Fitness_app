@@ -120,7 +120,7 @@ object ZeppExportParser {
         val header = generateSequence { reader.readLine() }.firstOrNull { it.isNotBlank() }
             ?: return Result.Failed("файл пустой")
 
-        val columns = splitRow(header.removePrefix("﻿")).withIndex()
+        val columns = splitRow(header.removePrefix("\uFEFF")).withIndex()
             .associate { (index, name) -> name.trim().lowercase() to index }
         val timeAt = columns["time"] ?: return notBodyFile(columns.keys)
         val weightAt = columns["weight"] ?: return notBodyFile(columns.keys)
