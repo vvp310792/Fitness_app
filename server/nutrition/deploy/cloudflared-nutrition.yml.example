@@ -1,0 +1,3 @@
+# Explicit empty local configuration for a remotely managed, dedicated tunnel.
+# It prevents accidental reuse of another service's default config.yml.
+{}

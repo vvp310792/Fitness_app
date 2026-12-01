@@ -35,18 +35,19 @@ class UnifiedFitnessRead(private val app: FitnessSummaryApp) {
     private val db get() = app.database
     private val snapshots get() = ServerSnapshotDatabase.getInstance(app).snapshots()
 
-    private fun ownerRows(load: (String) -> Flow<List<SnapshotRow>>): Flow<List<VerifiedServerRow>> {
+    /** Confirmation reads must await the real query, including an actually empty result. */
+    private fun ownerRows(waitForSnapshot: Boolean = false, load: (String) -> Flow<List<SnapshotRow>>): Flow<List<VerifiedServerRow>> {
         if (!FirebaseSetup.isConfigured) return flowOf(emptyList())
         return app.authManager.authStateFlow().map { it?.uid }.distinctUntilChanged().flatMapLatest { uid ->
             if (uid == null) flowOf(emptyList())
             else load(uid).map { rs ->
                 if (app.authManager.currentUser?.uid != uid) emptyList()
                 else rs.map { VerifiedServerRow(it.source,it.kind,it.nativeId,it.day,it.rowJson) }
-            }.onStart { emit(emptyList()) }
+            }.onStart { if (!waitForSnapshot) emit(emptyList()) }
         }
     }
-    private fun rows(source: String, kinds: List<String>, from: Long, to: Long): Flow<List<VerifiedServerRow>> =
-        ownerRows { uid -> snapshots.observeActiveKinds(uid,source,kinds,
+    private fun rows(source: String, kinds: List<String>, from: Long, to: Long, waitForSnapshot: Boolean = false): Flow<List<VerifiedServerRow>> =
+        ownerRows(waitForSnapshot) { uid -> snapshots.observeActiveKinds(uid,source,kinds,
             LocalDate.ofEpochDay(from).toString(),LocalDate.ofEpochDay(to).toString()) }
 
     private fun workoutRows(from: Long, to: Long) =
@@ -56,10 +57,10 @@ class UnifiedFitnessRead(private val app: FitnessSummaryApp) {
 
     /** One daily value per metric, with Google Health filling gaps in local Health Connect.
      * The existing DayView still gives original Garmin measurements precedence. */
-    fun observeHealthDays(from: Long,to: Long): Flow<List<GoogleHealthDay>> =
+    fun observeHealthDays(from: Long,to: Long, waitForSnapshot: Boolean = false): Flow<List<GoogleHealthDay>> =
         combine(db.dailySummaryDao().observeRange(from,to),rows("google_health",listOf(
             "steps","distance","active-energy-burned","heart-rate","daily-resting-heart-rate",
-            "sleep","total-calories","floors"),from-1,to+1)) { local,remote ->
+            "sleep","total-calories","floors"),from-1,to+1, waitForSnapshot)) { local,remote ->
             val byDay=local.associateBy { it.dateEpochDay }
             val google=GoogleHealthProjection.days(remote).associateBy { it.summary.dateEpochDay }
             (byDay.keys+google.keys).filter { it in from..to }.sorted().mapNotNull { day ->
@@ -75,11 +76,11 @@ class UnifiedFitnessRead(private val app: FitnessSummaryApp) {
             .map { GoogleHealthProjection.heights(it).lastOrNull { r -> r.day<=day } }.flowOn(Dispatchers.Default)
 
     /** Select one coherent weigh-in per calendar day across primary and transported copies. */
-    fun observeBodyDays(from:Long,to:Long):Flow<List<BodyDay>> = combine(
+    fun observeBodyDays(from:Long,to:Long, waitForSnapshot: Boolean = false):Flow<List<BodyDay>> = combine(
         db.scaleMeasurementDao().observeRange(from,to),
         db.garminBodyCompositionDao().observeRange(from,to),
         db.fitDayDao().observeRange(from,to),
-        ownerRows { uid -> snapshots.observeActiveBody(uid) }
+        ownerRows(waitForSnapshot) { uid -> snapshots.observeActiveBody(uid) }
     ) { scales,garmin,fit,remote ->
         BodyProjection.choose(scales.mapNotNull(BodyProjection::scale)+garmin.mapNotNull(BodyProjection::garmin)+
             fit.mapNotNull(BodyProjection::fit)+BodyProjection.readings(remote))
@@ -136,8 +137,8 @@ class UnifiedFitnessRead(private val app: FitnessSummaryApp) {
     fun observeArchive(): Flow<ArchiveResult> =
         sharedArchive.filter { it.uid==currentArchiveOwner() }.map { it.archive }
 
-    fun observeGarminDays(from: Long,to: Long): Flow<List<GarminDailyExtra>> =
-        combine(db.garminDailyExtraDao().observeRange(from,to), rows("garmin",listOf("daily"),from,to)) { local,server ->
+    fun observeGarminDays(from: Long,to: Long, waitForSnapshot: Boolean = false): Flow<List<GarminDailyExtra>> =
+        combine(db.garminDailyExtraDao().observeRange(from,to), rows("garmin",listOf("daily"),from,to,waitForSnapshot)) { local,server ->
             val merged=local.associateBy { it.dateEpochDay }.toMutableMap()
             for (s in server.mapNotNull(ServerFitnessProjection::daily)) {
                 val l=merged[s.dateEpochDay]
@@ -149,8 +150,8 @@ class UnifiedFitnessRead(private val app: FitnessSummaryApp) {
     fun observeGarminDay(day: Long): Flow<GarminDailyExtra?> =
         observeGarminDays(day,day).map { it.firstOrNull() }
 
-    fun observeGarminSleeps(from: Long,to: Long): Flow<List<GarminSleep>> =
-        combine(db.garminSleepDao().observeRange(from,to), rows("garmin",listOf("sleep_summary","sleep_detail"),from,to)) { local,server ->
+    fun observeGarminSleeps(from: Long,to: Long, waitForSnapshot: Boolean = false): Flow<List<GarminSleep>> =
+        combine(db.garminSleepDao().observeRange(from,to), rows("garmin",listOf("sleep_summary","sleep_detail"),from,to,waitForSnapshot)) { local,server ->
             // Keep each night whole; detail beats summary, and a valid local night
             // retains proprietary scores and stages. Never splice stages across nights.
             val merged=mutableMapOf<Long,GarminSleep>()

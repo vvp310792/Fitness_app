@@ -1,0 +1,22 @@
+# Template only. Use a NEW nutrition tunnel and its own token, after provisioning.
+# Never run `cloudflared service install`: another tunnel already uses this host.
+[Unit]
+Description=Dedicated Fitness Nutrition HTTPS tunnel
+After=network-online.target fitness-nutrition.service
+
+[Service]
+Type=simple
+WorkingDirectory=/mnt/18T/claude_vvp/fitness_app/nutrition_private
+EnvironmentFile=-/mnt/18T/claude_vvp/fitness_app/nutrition_private/cloudflared-nutrition.env
+ExecStart=/usr/local/bin/cloudflared tunnel --config /mnt/18T/claude_vvp/fitness_app/nutrition_private/cloudflared-nutrition.yml --no-autoupdate --loglevel info --metrics 127.0.0.1:0 run --token-file /mnt/18T/claude_vvp/fitness_app/nutrition_private/cloudflare-nutrition.token
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

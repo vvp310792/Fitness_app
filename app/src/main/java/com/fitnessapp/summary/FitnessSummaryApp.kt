@@ -31,6 +31,8 @@ import com.fitnessapp.summary.sync.FirestoreSyncManager
 import com.fitnessapp.summary.sync.InboxApplier
 import com.fitnessapp.summary.sync.UnifiedFitnessRead
 import com.fitnessapp.summary.sync.SnapshotSyncCoordinator
+import com.fitnessapp.summary.nutrition.NutritionRepository
+import com.fitnessapp.summary.nutrition.NutritionSyncCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,6 +56,8 @@ class FitnessSummaryApp : Application() {
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val unifiedRead: UnifiedFitnessRead by lazy { UnifiedFitnessRead(this) }
     val snapshotSync: SnapshotSyncCoordinator by lazy { SnapshotSyncCoordinator(this) }
+    val nutritionRepository: NutritionRepository by lazy { NutritionRepository(this) }
+    val nutritionSync: NutritionSyncCoordinator by lazy { NutritionSyncCoordinator(this, nutritionRepository) }
 
     val authManager: AuthManager by lazy { AuthManager(BuildConfig.GOOGLE_WEB_CLIENT_ID) }
 
@@ -182,6 +186,8 @@ class FitnessSummaryApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLog.init(this)
+        // Local nutrition remains available before sign-in and without a configured server.
+        nutritionSync.ensurePeriodic()
 
         // The same rule as the Health Connect purge below, for the Google Fit import: a day
         // whose only content is a calorie figure derived from the profile is not a day. An

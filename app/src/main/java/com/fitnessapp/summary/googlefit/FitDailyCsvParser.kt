@@ -63,7 +63,7 @@ object FitDailyCsvParser {
         val header = rows.first()
         val columns = HashMap<String, MutableList<Int>>()
         header.forEachIndexed { index, name ->
-            columns.getOrPut(name.trim().lowercase().removePrefix("﻿")) { mutableListOf() }.add(index)
+            columns.getOrPut(name.trim().lowercase().removePrefix("\uFEFF")) { mutableListOf() }.add(index)
         }
 
         fun indexOf(prefix: String): Int? =
@@ -136,7 +136,7 @@ object FitDailyCsvParser {
         val field = StringBuilder()
         var quoted = false
         var i = 0
-        val body = text.removePrefix("﻿")
+        val body = text.removePrefix("\uFEFF")
 
         fun endField() { row.add(field.toString()); field.setLength(0) }
         fun endRow() {

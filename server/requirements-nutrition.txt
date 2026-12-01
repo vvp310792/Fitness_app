@@ -1,0 +1,8 @@
+# Runtime: do not install these into another service's environment.
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+firebase-admin>=6.5,<8
+httpx>=0.27,<1
+Pillow>=10.4,<13
+# Optional Parquet importer; not needed for USDA CSV / OFF JSONL.
+pyarrow>=17,<24

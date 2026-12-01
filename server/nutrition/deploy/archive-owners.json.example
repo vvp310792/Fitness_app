@@ -1,0 +1,7 @@
+{
+  "owners": {
+    "EXISTING_AUTHORIZED_FIREBASE_UID": {
+      "tokenEnv": "NUTRITION_YANDEX_OWNER1"
+    }
+  }
+}

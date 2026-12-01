@@ -210,7 +210,7 @@ object StravaExportParser {
         var i = 0
 
         // A UTF-8 BOM survives into the first header name and stops it matching.
-        val body = text.removePrefix("﻿")
+        val body = text.removePrefix("\uFEFF")
 
         fun endField() {
             row.add(field.toString())
