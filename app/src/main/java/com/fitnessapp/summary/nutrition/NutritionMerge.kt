@@ -28,7 +28,7 @@ object NutritionMerge {
         require(current.kind == remote.kind && current.id == remote.id && mutation.recordId == current.id && mutation.kind == current.kind)
         require(remote.revision >= current.revision && remote.revision > mutation.baseRevision)
         return if (current.localGeneration == mutation.localGeneration) {
-            remote.copy(localGeneration = current.localGeneration, dirty = false, conflictJson = null)
+            remote.copy(localGeneration = current.localGeneration, editGeneration = current.editGeneration, dirty = false, conflictJson = null)
         } else {
             current.copy(revision = remote.revision, dirty = true, conflictJson = null)
         }
@@ -39,6 +39,9 @@ object NutritionMerge {
         require(current.ownerId == remote.ownerId && current.kind == remote.kind && current.id == remote.id)
         if (remote.revision <= current.revision) return current
         return if (current.dirty) current.copy(conflictJson = remoteJson)
-            else remote.copy(localGeneration = current.localGeneration + 1)
+        else {
+            remote.copy(localGeneration = current.localGeneration + 1,
+                editGeneration = NutritionMealEdits.nextGeneration(current, current.kind, current.id, remote.payloadJson, remote.deleted))
+        }
     }
 }

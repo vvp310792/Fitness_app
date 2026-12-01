@@ -8,7 +8,7 @@ class NutritionMergeTest {
     private val complete = JSONObject().put("date", "2026-12-01").put("complete", true).toString()
     private val incomplete = JSONObject().put("date", "2026-12-01").put("complete", false).toString()
     private fun record(json: String = complete, revision: Long = 1, generation: Long = 1, dirty: Boolean = true) =
-        NutritionRecord("owner", "day", "2026-12-01", "2026-12-01", json, revision, generation, dirty)
+        NutritionRecord("owner", "day", "2026-12-01", "2026-12-01", json, revision, generation, dirty, editGeneration = generation)
     private fun mutation() = NutritionMutation("mutation", "owner", "day", "2026-12-01", 1, 1, false, complete)
 
     @Test fun acknowledgementCannotEraseAnEditMadeDuringRequest() {

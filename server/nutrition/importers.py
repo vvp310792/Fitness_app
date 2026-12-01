@@ -41,11 +41,12 @@ def _source_id(source, content_hash, native_id):
 
 def _index_and_finish(db, edition, issues):
     db.execute("""INSERT INTO foods_fts(rowid,name,brand,search_text)
-        SELECT rowid,name,brand,search_text FROM foods WHERE edition=? AND data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')""", (edition,))
+        SELECT rowid,name,brand,search_text FROM foods WHERE edition=? AND name<>'' AND data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')""", (edition,))
     raw_count = db.execute("SELECT COUNT(*) FROM foods WHERE edition=?", (edition,)).fetchone()[0]
-    count = db.execute("SELECT COUNT(*) FROM foods WHERE edition=? AND data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')", (edition,)).fetchone()[0]
-    if raw_count != count:
-        issues["internalAcquisitionRowsHidden"] = raw_count - count
+    count = db.execute("SELECT COUNT(*) FROM foods WHERE edition=? AND name<>'' AND data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')", (edition,)).fetchone()[0]
+    internal_count = db.execute("SELECT COUNT(*) FROM foods WHERE edition=? AND data_type IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')", (edition,)).fetchone()[0]
+    if internal_count:
+        issues["internalAcquisitionRowsHidden"] = internal_count
     obs = db.execute("SELECT COUNT(*) FROM observations o JOIN foods f ON f.id=o.food_id WHERE f.edition=?", (edition,)).fetchone()[0]
     if count == 0 or obs == 0:
         raise ValueError("source has no usable food or nutrient records")
@@ -100,15 +101,20 @@ def import_usda(catalog: Catalog, path: str | Path, version: str, source_url: st
                     nutrient["name"], canonical_unit(nutrient["unit_name"]),
                     USDA_PREFERENCE.get(native, 0), canonical_json(nutrient)))
             batch = []
-            for food in rows("food.csv"):
+            for row_number, food in enumerate(rows("food.csv")):
                 native = food["fdc_id"]
                 name = food.get("description", "").strip()
                 if not native:
                     raise ValueError("missing food identity")
                 if not name:
-                    if food.get("data_type") not in ("sample_food", "market_acquisition", "sub_sample_food", "agricultural_acquisition"):
-                        raise ValueError("missing food name")
-                    issues["unnamedInternalSampleRows"] += 1
+                    if food.get("data_type") in ("sample_food", "market_acquisition", "sub_sample_food", "agricultural_acquisition"):
+                        issues["unnamedInternalSampleRows"] += 1
+                    else:
+                        # Keep native identity, raw data and all linked observations; no invented name.
+                        # Positive row numbers are food.csv, negative numbers are orphan portions.
+                        issues["missingFoodNameQuarantined"] += 1
+                        db.execute("INSERT INTO source_quarantine VALUES(?,?,?,?,?)", (
+                            edition, row_number + 1, native, "food.csv:missingName", canonical_json(food)))
                 batch.append((_source_id("usda", digest, native), edition, native, name,
                               food.get("data_type", ""), "", "", 100, "g", native, canonical_json(food)))
                 if len(batch) >= 2000:

@@ -23,9 +23,8 @@ import java.util.UUID
 
 /** Local edits always finish first; only the background coordinator contacts bioinfo. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class NutritionRepository(context: Context) {
+class NutritionRepository(context: Context, private val database: NutritionDatabase = NutritionDatabase.getInstance(context)) {
     private val context = context.applicationContext
-    private val database = NutritionDatabase.getInstance(context)
     private val dao = database.dao()
     private val preferences = context.getSharedPreferences("nutrition_connection", Context.MODE_PRIVATE)
     private val auth: FirebaseAuth? get() = if (FirebaseSetup.isConfigured) FirebaseAuth.getInstance() else null
@@ -90,8 +89,9 @@ class NutritionRepository(context: Context) {
             requireOwner(capturedOwner)
             val current = dao.record(capturedOwner, "meal", value.id)
             NutritionEditGuard.requireCurrent(capturedOwner, value, current)
+            val merged = if (current == null) value else NutritionMealEdits.mergeArchive(value, localMeal(current))
             val oldDay = current?.day
-            val updated = putPayload(capturedOwner, "meal", value.id, NutritionJson.meal(value))
+            val updated = putPayload(capturedOwner, "meal", value.id, NutritionJson.meal(merged))
             invalidateCompleteDay(capturedOwner, value.date)
             if (!oldDay.isNullOrBlank() && oldDay != value.date) invalidateCompleteDay(capturedOwner, oldDay)
             if (value.status == "confirmed") {
@@ -116,7 +116,8 @@ class NutritionRepository(context: Context) {
         database.withTransaction {
             requireOwner(capturedOwner)
             dao.record(capturedOwner, kind, id)?.let {
-                dao.putRecord(it.copy(deleted = true, dirty = true, localGeneration = it.localGeneration + 1))
+                dao.putRecord(it.copy(deleted = true, dirty = true, localGeneration = it.localGeneration + 1,
+                    editGeneration = it.editGeneration + 1))
                 if (kind == "meal") invalidateCompleteDay(capturedOwner, it.day)
             }
             if (kind == "meal") dao.mealJobs(capturedOwner, id).forEach { dao.putJob(it.copy(status = "cancelled")) }
@@ -217,8 +218,11 @@ class NutritionRepository(context: Context) {
             val current = requireNotNull(dao.record(capturedOwner, kind, id))
             val encoded = current.conflictJson ?: return@withTransaction
             val remote = if (encoded == "null") null else NutritionMerge.wireRecord(capturedOwner, JSONObject(encoded))
-            if (keepLocal) dao.putRecord(current.copy(revision = remote?.revision ?: 0, dirty = true, conflictJson = null, localGeneration = current.localGeneration + 1))
-            else dao.putRecord(remote?.copy(localGeneration = current.localGeneration + 1) ?: current.copy(dirty = false, deleted = true, conflictJson = null))
+            if (keepLocal) dao.putRecord(current.copy(revision = remote?.revision ?: 0, dirty = true, conflictJson = null,
+                localGeneration = current.localGeneration + 1, editGeneration = current.editGeneration + 1))
+            else dao.putRecord(remote?.copy(localGeneration = current.localGeneration + 1, editGeneration = current.editGeneration + 1)
+                ?: current.copy(dirty = false, deleted = true, conflictJson = null,
+                    localGeneration = current.localGeneration + 1, editGeneration = current.editGeneration + 1))
             dao.mutation(capturedOwner, kind, id)?.let { dao.removeMutation(capturedOwner, it.mutationId) }
         }
         onChange()
@@ -451,12 +455,13 @@ class NutritionRepository(context: Context) {
         NutritionSyncLimits.requireSnapshotFits(encoded)
         val current = dao.record(owner, kind, id)
         val row = NutritionRecord(owner, kind, id, payload.optString("date", ""), encoded, current?.revision ?: 0,
-            (current?.localGeneration ?: 0) + 1, dirty = true, deleted = false, conflictJson = current?.conflictJson)
+            (current?.localGeneration ?: 0) + 1, dirty = true, deleted = false, conflictJson = current?.conflictJson,
+            editGeneration = NutritionMealEdits.nextGeneration(current, kind, id, encoded))
         dao.putRecord(row)
         return row
     }
     private fun localMeal(row: NutritionRecord): NutritionMeal = NutritionJson.meal(JSONObject(row.payloadJson), row.id)
-        .copy(localVersion = row.localGeneration, localOwnerId = row.ownerId)
+        .copy(localVersion = row.editGeneration, localOwnerId = row.ownerId)
     private suspend fun invalidateCompleteDay(owner: String, date: String) {
         val day = dao.record(owner, "day", date)?.takeUnless { it.deleted } ?: return
         if (NutritionJson.day(JSONObject(day.payloadJson)).complete) {

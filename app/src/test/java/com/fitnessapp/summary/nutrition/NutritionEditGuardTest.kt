@@ -8,7 +8,7 @@ import org.junit.Test
 class NutritionEditGuardTest {
     private val owner = "firebase:test-owner"
     private val meal = NutritionMeal(id = "meal", localVersion = 4, localOwnerId = owner)
-    private val row = NutritionRecord(owner, "meal", meal.id, meal.date, "{}", localGeneration = 4)
+    private val row = NutritionRecord(owner, "meal", meal.id, meal.date, "{}", localGeneration = 4, editGeneration = 4)
 
     @Test fun editorCanSaveCurrentVersion() {
         NutritionEditGuard.requireCurrent(owner, meal, row)
@@ -16,7 +16,7 @@ class NutritionEditGuardTest {
 
     @Test fun staleEditorCannotOverwriteRecognitionResult() {
         val error = assertThrows(NutritionFailure::class.java) {
-            NutritionEditGuard.requireCurrent(owner, meal, row.copy(localGeneration = 5))
+            NutritionEditGuard.requireCurrent(owner, meal, row.copy(localGeneration = 5, editGeneration = 5))
         }
         assertEquals("local_changed", error.code)
     }

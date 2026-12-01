@@ -15,6 +15,7 @@ import sys
 import tempfile
 import types
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 from uuid import uuid4
@@ -114,6 +115,38 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             import_usda(second, SR, "not-published", "https://fdc.nal.usda.gov/", "0" * 64)
         self.assertEqual(len(second.status()["sources"]), 2)
+
+    def test_unnamed_source_food_retains_observations_and_cannot_hide_older_usable_food(self):
+        # Fault injection matching actual full-FDC unnamed consumer rows, not a food benchmark.
+        original = self.catalog.search("Butter salted")["foods"][0]
+        damaged = Path(self.tmp.name) / "unnamed-source.zip"
+        with zipfile.ZipFile(SR) as source, zipfile.ZipFile(damaged, "w") as target:
+            for name in source.namelist():
+                content = source.read(name)
+                if name.endswith("/food.csv"):
+                    reader = csv.DictReader(io.StringIO(content.decode("utf-8")))
+                    output = io.StringIO(newline="")
+                    writer = csv.DictWriter(output, fieldnames=reader.fieldnames)
+                    writer.writeheader()
+                    for row in reader:
+                        if row["fdc_id"] == "173410":
+                            row["description"] = ""
+                        writer.writerow(row)
+                    content = output.getvalue().encode("utf-8")
+                target.writestr(name, content)
+        imported = import_usda(self.catalog, damaged, "fault-injection-newer-edition", "https://fdc.nal.usda.gov/", file_sha256(damaged), 100)
+        self.assertEqual(imported["foodCount"], 1)
+        self.assertEqual(imported["issues"]["missingFoodNameQuarantined"], 1)
+        hidden_id = "usda:" + file_sha256(damaged)[:16] + ":173410"
+        self.assertIsNone(self.catalog.food(hidden_id))
+        self.assertEqual(self.catalog.search("Butter salted")["foods"][0]["id"], original["id"])
+        with self.catalog.connect() as db:
+            raw = db.execute("SELECT raw_json FROM source_quarantine WHERE reason='food.csv:missingName'").fetchone()[0]
+            self.assertEqual(json.loads(raw)["description"], "")
+            new_count = db.execute("SELECT COUNT(*) FROM observations WHERE food_id=?", (hidden_id,)).fetchone()[0]
+            old_count = db.execute("SELECT COUNT(*) FROM observations WHERE food_id=?", (original["id"],)).fetchone()[0]
+            self.assertEqual(new_count, old_count)
+            self.assertGreater(new_count, 0)
 
     def test_fts_input_cannot_inject_sql_or_fts_operators(self):
         self.assertEqual(self.catalog.search('" OR *; DROP TABLE foods; --')["foods"], [])
@@ -271,6 +304,10 @@ class RecognitionTests(unittest.TestCase):
         self.assertTrue(item["estimated"])
         self.assertEqual(item["quantity"], 50)
         self.assertTrue(all(n["source"] == "usda" for n in item["nutrients"]))
+        self.assertTrue(all(n["estimated"] for n in item["nutrients"]))
+        direct = self.catalog.food(item["foodId"])
+        self.assertTrue(all(not n["estimated"] for n in direct["nutrients"]))
+        self.assertEqual([n["sourceVersion"] for n in item["nutrients"]], [n["sourceVersion"] for n in direct["nutrients"]])
         self.recognizer.recognize("b", request)
         self.assertEqual(self.extractor.extract.call_count, 2)
         with self.assertRaises(IdentityReuse):

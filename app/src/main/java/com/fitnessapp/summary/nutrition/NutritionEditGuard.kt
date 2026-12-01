@@ -8,7 +8,7 @@ internal object NutritionEditGuard {
         }
         if (current == null) {
             if (meal.localVersion != 0L) throw changed()
-        } else if (current.deleted || meal.localOwnerId != owner || current.localGeneration != meal.localVersion) {
+        } else if (current.deleted || meal.localOwnerId != owner || current.editGeneration != meal.localVersion) {
             throw changed()
         }
     }

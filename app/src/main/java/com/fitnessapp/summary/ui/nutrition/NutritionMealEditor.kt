@@ -55,6 +55,8 @@ internal fun NutritionMealEditor(app: FitnessSummaryApp, owner: String, initial:
     var itemEditor by rememberSaveable { mutableStateOf<String?>(null) }
     var portionId by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf(false) }
+    var supplementFromReferenceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var wholePortion by rememberSaveable { mutableStateOf(false) }
     var captureId by rememberSaveable { mutableStateOf<String?>(null) }
     var captureOwner by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -70,7 +72,7 @@ internal fun NutritionMealEditor(app: FitnessSummaryApp, owner: String, initial:
         catch (e: Exception) { error = e.message ?: "Действие не завершено. Ваши изменения остались в редакторе." }
         finally { busy = false }
     } }
-    LaunchedEffect(initial.localVersion, initial.recognitionState) { if (!dirty && !busy) accept(initial) }
+    LaunchedEffect(initial.localVersion, initial.recognitionState, initial.photos) { if (!dirty && !busy) accept(initial) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isNotEmpty()) perform {
@@ -148,6 +150,9 @@ internal fun NutritionMealEditor(app: FitnessSummaryApp, owner: String, initial:
                             OutlinedButton(onClick = { search = true }, enabled = !busy && meal.items.size < 100) { Text("Из справочника") }
                             OutlinedButton(onClick = { itemEditor = "new:" + UUID.randomUUID() }, enabled = !busy && meal.items.size < 100) { Text("Вручную / БАД") }
                         }
+                        if (meal.items.any { it.sourceType == "food" }) TextButton(onClick = { wholePortion = true }, enabled = !busy) {
+                            Text("Съеденная доля блюда")
+                        }
                     }
                     items(meal.items, key = { it.id }) { item ->
                         NutritionCard {
@@ -157,13 +162,16 @@ internal fun NutritionMealEditor(app: FitnessSummaryApp, owner: String, initial:
                                 if (item.sourceType == "supplement") AssistChip(onClick = {}, label = { Text("БАД") })
                             }
                             if (item.quantity <= 0) Text("Уточните количество перед подтверждением", color = MaterialTheme.colorScheme.error)
-                            if (item.estimated) Text("Порция или состав оценены", style = MaterialTheme.typography.bodySmall)
+                            if (item.estimated || item.nutrients.any { it.estimated }) Text("Порция или состав оценены", style = MaterialTheme.typography.bodySmall)
                             val e = NutritionAnalytics.totals(listOf(item)).firstOrNull { it.id == "energy_kcal" }
                             Text("${amount(e)} ккал в указанной порции", style = MaterialTheme.typography.bodyMedium)
                             if (item.notes.isNotBlank()) Text(item.notes, style = MaterialTheme.typography.bodySmall)
                             Row {
                                 TextButton(onClick = { itemEditor = NutritionJson.item(item).toString() }, enabled = !busy) { Text("Состав и источник") }
                                 TextButton(onClick = { change(meal.copy(items = meal.items.filterNot { it.id == item.id })) }, enabled = !busy) { Text("Убрать") }
+                            }
+                            if (item.sourceType == "food") TextButton(onClick = { supplementFromReferenceId = item.id }, enabled = !busy) {
+                                Text("Дополнить из справочника")
                             }
                         }
                     }
@@ -206,9 +214,23 @@ internal fun NutritionMealEditor(app: FitnessSummaryApp, owner: String, initial:
             })
         }
     }
+    if (wholePortion) WholePortionDialog(onClose = { wholePortion = false }, onSave = { percent ->
+        val updated = NutritionComposition.scaleFoodPortion(meal.items, percent)
+        change(meal.copy(items = updated))
+        wholePortion = false
+    })
     if (search) FoodSearchDialog(repo, onClose = { search = false }, onSelect = { food ->
         itemEditor = NutritionJson.item(food.toItem(food.basisQuantity)).toString(); search = false
     })
+    supplementFromReferenceId?.let { id ->
+        meal.items.firstOrNull { it.id == id }?.let { current ->
+            FoodSearchDialog(repo, onClose = { supplementFromReferenceId = null }, onSelect = { food ->
+                val completed = NutritionComposition.completeFromReference(current, food)
+                itemEditor = NutritionJson.item(completed).toString()
+                supplementFromReferenceId = null
+            }, contextHint = "Выберите тот же продукт и способ приготовления для «${current.name}». Известные значения останутся; недостающий состав будет добавлен как оценка. Проверьте результат перед сохранением.")
+        }
+    }
     if (closePrompt) AlertDialog(onDismissRequest = { closePrompt = false }, title = { Text("Сохранить изменения?") },
         text = { Text("В редакторе есть изменения. Можно сохранить их черновиком и вернуться позже.") },
         confirmButton = { TextButton(onClick = { closePrompt = false; perform { accept(repo.saveMeal(candidate().copy(status = "draft"))); onClose() } }) { Text("Сохранить черновик") } },
@@ -222,6 +244,20 @@ internal fun NutritionMealEditor(app: FitnessSummaryApp, owner: String, initial:
             if (initial.recognitionState == "review") repo.applyRecognitionResult(meal.id)
             repo.getMeal(meal.id)?.let(::accept)
         } }) { Text("Загрузить") } }, dismissButton = { TextButton(onClick = { reloadPrompt = false }) { Text("Отмена") } })
+}
+
+@Composable
+private fun WholePortionDialog(onClose: () -> Unit, onSave: (Double) -> Unit) {
+    var percent by rememberSaveable { mutableStateOf("100") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest = onClose, title = { Text("Съеденная доля блюда") }, text = { Column {
+        Text("Укажите процент от текущих количеств еды: например, 50 — половина. Количество БАД учитывается отдельно.")
+        NumberField("Съедено, %", percent, { percent = it })
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    } }, confirmButton = { TextButton(onClick = {
+        try { onSave(requiredNumber(percent)) }
+        catch (e: IllegalArgumentException) { error = e.message ?: "Проверьте долю и исходные количества" }
+    }) { Text("Применить ко всей еде") } }, dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } })
 }
 
 @Composable
@@ -240,7 +276,7 @@ private fun PortionDialog(item: NutritionItem, onClose: () -> Unit, onSave: (Dou
 }
 
 @Composable
-private fun FoodSearchDialog(repo: NutritionRepository, onClose: () -> Unit, onSelect: (FoodReference) -> Unit) {
+private fun FoodSearchDialog(repo: NutritionRepository, onClose: () -> Unit, onSelect: (FoodReference) -> Unit, contextHint: String? = null) {
     var query by rememberSaveable { mutableStateOf("") }
     var foods by remember { mutableStateOf<List<FoodReference>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
@@ -248,25 +284,27 @@ private fun FoodSearchDialog(repo: NutritionRepository, onClose: () -> Unit, onS
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     AlertDialog(onDismissRequest = onClose, title = { Text("Поиск в справочнике") }, text = {
-        Column(Modifier.heightIn(max = 550.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(query, { query = it.take(200) }, label = { Text("Продукт или название") }, singleLine = true)
-            Button(onClick = { scope.launch {
+        LazyColumn(Modifier.heightIn(max = 550.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            contextHint?.let { hint -> item { Text(hint, style = MaterialTheme.typography.bodySmall) } }
+            item { OutlinedTextField(query, { query = it.take(200) }, label = { Text("Продукт или название") }, singleLine = true) }
+            item { Button(onClick = { scope.launch {
                 busy = true; error = null
                 try { foods = repo.searchFoods(query); searched = true }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = e.message ?: "Поиск недоступен" }
                 finally { busy = false }
-            } }, enabled = query.isNotBlank() && !busy) { Text(if (busy) "Ищем…" else "Найти") }
-            Text("Без сети доступны ранее найденные продукты. USDA содержит английские названия; распознавание может перевести запрос.", style = MaterialTheme.typography.bodySmall)
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (searched && foods.isEmpty()) Text("Совпадений нет. Попробуйте другое название или добавьте данные этикетки вручную.")
-            LazyColumn(Modifier.weight(1f, fill = false)) {
+            } }, enabled = query.isNotBlank() && !busy) { Text(if (busy) "Ищем…" else "Найти") } }
+            item { Text("Без сети доступны ранее найденные продукты. USDA содержит английские названия; распознавание может перевести запрос.", style = MaterialTheme.typography.bodySmall) }
+            error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+            if (searched && foods.isEmpty()) item { Text("Совпадений нет. Попробуйте другое название или добавьте данные этикетки вручную.") }
                 items(foods, key = { it.id }) { food ->
-                    TextButton(onClick = { onSelect(food) }, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = {
+                        try { onSelect(food) }
+                        catch (e: IllegalArgumentException) { error = e.message ?: "Не удалось совместить основания и единицы состава" }
+                    }, modifier = Modifier.fillMaxWidth()) {
                         Column { Text(food.name); Text("${food.source} · ${food.sourceVersion} · на ${nf(food.basisQuantity)} ${nu(food.basisUnit)}", style = MaterialTheme.typography.bodySmall) }
                     }
                 }
-            }
         }
     }, confirmButton = { TextButton(onClick = onClose) { Text("Закрыть") } })
 }

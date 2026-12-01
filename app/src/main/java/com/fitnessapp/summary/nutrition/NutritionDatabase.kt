@@ -2,6 +2,7 @@ package com.fitnessapp.summary.nutrition
 
 import android.content.Context
 import androidx.room.Dao
+import androidx.room.ColumnInfo
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
@@ -11,6 +12,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** A separate database keeps food migrations independent of the historical workout archive. */
@@ -26,7 +29,9 @@ data class NutritionRecord(
     val localGeneration: Long = 1,
     val dirty: Boolean = true,
     val deleted: Boolean = false,
-    val conflictJson: String? = null
+    val conflictJson: String? = null,
+    /** Editor CAS changes only for meal content; transport generation still covers every mutation. */
+    @ColumnInfo(defaultValue = "1") val editGeneration: Long = 1
 )
 
 /** Immutable until the server acknowledges it, including across process death. */
@@ -116,14 +121,23 @@ interface NutritionDao {
 }
 
 @Database(entities = [NutritionRecord::class, NutritionMutation::class, NutritionCursor::class, NutritionJob::class,
-    NutritionCachedFood::class], version = 1, exportSchema = false)
+    NutritionCachedFood::class], version = 2, exportSchema = false)
 abstract class NutritionDatabase : RoomDatabase() {
     abstract fun dao(): NutritionDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE nutrition_records ADD COLUMN editGeneration INTEGER NOT NULL DEFAULT 1")
+                // Preserve any editor token saved before the upgrade. All existing payloads and jobs stay intact.
+                db.execSQL("UPDATE nutrition_records SET editGeneration = localGeneration")
+            }
+        }
+
         @Volatile private var instance: NutritionDatabase? = null
         fun getInstance(context: Context): NutritionDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, NutritionDatabase::class.java, "nutrition.db")
+                .addMigrations(MIGRATION_1_2)
                 .build().also { instance = it }
         }
     }

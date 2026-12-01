@@ -245,7 +245,7 @@ class Recognizer:
                 if matches:
                     food = matches[0]
                     food_id = food["id"]
-                    nutrients = food["nutrients"]
+                    nutrients = [{**nutrient, "estimated": True} for nutrient in food["nutrients"]]
                     basis_quantity, basis_unit = food["basisQuantity"], food["basisUnit"]
                     notes.append("Оценочное соответствие справочнику: " + food["name"] + ". Проверьте продукт и приготовление.")
                     if candidate.basisUnit != basis_unit:

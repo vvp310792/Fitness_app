@@ -298,6 +298,8 @@ private fun NutritionTrends(allDays: List<NutritionDayTotal>, expenditure: List<
     val name = definition?.name ?: nutrient?.name ?: nutrientId
     val unit = definition?.unit ?: nutrient?.unit.orEmpty()
     val period = NutritionAnalytics.period(days, nutrientId)
+    val estimatedFullDays = days.count { it.complete && it.nutrient(nutrientId)?.let { n -> n.complete && n.estimated && n.amount != null } == true }
+    val estimatedEnergyDays = days.count { it.complete && it.nutrient("energy_kcal")?.let { n -> n.complete && n.estimated && n.amount != null } == true }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(7, 30, 90, 365).forEach { d -> FilterChip(window == d, { window = d }, label = { Text("$d дней") }) }
@@ -306,7 +308,7 @@ private fun NutritionTrends(allDays: List<NutritionDayTotal>, expenditure: List<
         ChoiceField("Нутриент", nutrientId, available) { nutrientId = it }
         NutritionCard {
             Text(name, style = MaterialTheme.typography.titleMedium)
-            Text("Среднее: ${period.average?.let(::nf) ?: "нет полных данных"} ${nu(unit)}", style = MaterialTheme.typography.titleLarge)
+            Text(period.average?.let { "Среднее: ${if (estimatedFullDays > 0) "≈ " else ""}${nf(it)} ${nu(unit)}" } ?: "Среднее: нет полных данных", style = MaterialTheme.typography.titleLarge)
             Text("Полных дней с известным составом: ${period.daysWithFullComposition} из $window. Дневник отмечен полным: ${period.completeDiaryDays}.", style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(showKnown, { showKnown = it })
@@ -315,6 +317,8 @@ private fun NutritionTrends(allDays: List<NutritionDayTotal>, expenditure: List<
             val points = NutritionAnalytics.series(days, nutrientId, showKnown)
             NutritionChart(points, from, today, unit,
                 goal = if (showKnown) null else targets.value(nutrientId) ?: NutritionReferences.target(nutrientId, profile))
+            val estimatedShown = days.count { (showKnown || it.complete) && it.nutrient(nutrientId)?.let { n -> n.amount != null && n.estimated && (showKnown || n.complete) } == true }
+            if (estimatedShown > 0) Text("≈ В $estimatedShown из ${points.size} показанных дней есть оценка порции или состава. Полнота данных не означает точность оценки.", style = MaterialTheme.typography.bodySmall)
             if (showKnown) Text("Включены частичные итоги: линия не показывает фактическое полное потребление. Основное среднее выше по-прежнему использует только полные данные.", style = MaterialTheme.typography.bodySmall)
         }
         NutritionCard {
@@ -326,11 +330,13 @@ private fun NutritionTrends(allDays: List<NutritionDayTotal>, expenditure: List<
             else TrendChart(intake, from.toEpochDay(), today.toEpochDay(), MaterialTheme.colorScheme.primary,
                 { "${nf(it.toDouble())} ккал" }, secondary = spent, secondaryLabel = "Общий расход", smoothWindowDays = if (window >= 30) 7 else 0, floorAtZero = true)
             Text("Сплошная линия — питание, пунктир — общий расход за завершённый день. Активные калории повторно не прибавляются.", style = MaterialTheme.typography.bodySmall)
+            if (estimatedEnergyDays > 0) Text("≈ Питание содержит оценочные значения в $estimatedEnergyDays полных днях этого периода.", style = MaterialTheme.typography.bodySmall)
         }
         NutritionCard {
             Text("Баланс энергии", style = MaterialTheme.typography.titleMedium)
             NutritionChart(NutritionAnalytics.balance(days, expenditure, today), from, today, "kcal", floorAtZero = false)
             Text("Съедено минус общий расход. Только завершённые дни с полным дневником и известной энергией всех позиций.", style = MaterialTheme.typography.bodySmall)
+            if (estimatedEnergyDays > 0) Text("≈ Баланс также зависит от оценок порций и состава питания.", style = MaterialTheme.typography.bodySmall)
         }
         NutritionCard {
             Text("Масса тела", style = MaterialTheme.typography.titleMedium)

@@ -208,7 +208,7 @@ class Catalog:
         with self.connect() as db:
             row = db.execute("""SELECT f.*,s.source,s.version,s.source_url,s.license
                 FROM foods f JOIN source_editions s ON s.edition=f.edition
-                WHERE f.id=? AND s.status='ready' AND f.data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')""", (food_id,)).fetchone()
+                WHERE f.id=? AND s.status='ready' AND f.name<>'' AND f.data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')""", (food_id,)).fetchone()
             return self._food(db, row) if row else None
 
     def search(self, query: str, limit: int = 20):
@@ -223,9 +223,10 @@ class Catalog:
         with self.connect() as db:
             rows = db.execute("""SELECT f.*,s.source,s.version,s.source_url,s.license
                 FROM foods_fts x JOIN foods f ON f.rowid=x.rowid JOIN source_editions s ON s.edition=f.edition
-                WHERE foods_fts MATCH ? AND s.status='ready' AND f.data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')
+                WHERE foods_fts MATCH ? AND s.status='ready' AND f.name<>'' AND f.data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')
                 AND NOT EXISTS (SELECT 1 FROM foods n JOIN source_editions ns ON ns.edition=n.edition
                     WHERE n.native_id=f.native_id AND ns.source=s.source AND ns.status='ready'
+                    AND n.name<>'' AND n.data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')
                     AND (ns.priority>s.priority OR (ns.priority=s.priority AND ns.edition>s.edition)))
                 ORDER BY bm25(foods_fts), CASE f.data_type WHEN 'foundation_food' THEN 0 WHEN 'sr_legacy_food' THEN 1 ELSE 2 END,
                     s.priority DESC, f.id LIMIT ?""", (phrase, min(max(limit, 1), 50) + 1)).fetchall()
