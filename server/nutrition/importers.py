@@ -256,6 +256,36 @@ def _strict_numbers(value, issues):
         return [_strict_numbers(v, issues) for v in value]
     return value
 
+
+def _off_duplicate_codes(path: Path):
+    """Find every ambiguous identity before publishing any of its occurrences.
+
+    The verified OFF 626c9d8d00af Parquet has 61 repeated codes / 122 rows,
+    sometimes millions of records apart and with different nutrient values.
+    A code-column preflight avoids keeping millions of full products in memory.
+    JSONL normalizes only the identity in the same way as the main import pass.
+    """
+    if path.suffix == ".parquet":
+        try:
+            import pyarrow.compute as pc
+            import pyarrow.parquet as pq
+        except ImportError as exc:
+            raise RuntimeError("Parquet import requires pyarrow; JSONL does not") from exc
+        with pq.ParquetFile(path) as parquet:
+            counts = pc.value_counts(parquet.read(columns=["code"]).column("code"))
+        repeated = counts.filter(pc.greater(counts.field("counts"), 1))
+        return {str(code): row["counts"] for row in repeated.to_pylist()
+                if (code := _strict_numbers(row["values"], Counter()))}
+    counts = Counter()
+    for product in off_records(path):
+        if not isinstance(product, dict):
+            raise ValueError("OFF row is not an object")
+        native = str(_strict_numbers(product.get("code"), Counter()) or "")
+        if native:
+            counts[native] += 1
+    return {native: count for native, count in counts.items() if count > 1}
+
+
 def import_off(catalog: Catalog, path: str | Path, version: str, source_url: str,
                expected_sha256: str | None = None, priority: int = 0):
     path = Path(path)
@@ -269,11 +299,29 @@ def import_off(catalog: Catalog, path: str | Path, version: str, source_url: str
         edition, exists = _edition(db, "off", version, source_url, "ODbL-1.0", digest, priority)
         if exists:
             return {"edition": edition, "alreadyImported": True, "sha256": digest}
+        duplicate_codes = _off_duplicate_codes(path)
+        if duplicate_codes:
+            issues["duplicateSourceIdentitiesQuarantined"] = len(duplicate_codes)
+            issues["duplicateSourceIdentityPolicy"] = "quarantineAllOccurrences"
+            issues["duplicateSourceIdentityRawCoverage"] = (
+                "projectedParquetImporterRecord; full row remains in source archive"
+                if path.suffix == ".parquet" else "fullJsonlRecord")
+            issues["duplicateSourceIdentityRowNumberBase"] = 0
         for row_number, product in enumerate(off_records(path)):
             product = _strict_numbers(product, issues)
             if not isinstance(product, dict):
                 raise ValueError("OFF row is not an object")
             native = str(product.get("code") or "")
+            if native in duplicate_codes:
+                # Preserve EVERY occurrence, including the first, before name or
+                # macro filtering. No first/last/latest winner enters foods/FTS.
+                # Parquet raw_json is the complete importer projection, NOT all
+                # 145 source columns. The zero-based ordinal plus edition SHA,
+                # URL and version locates the full row in the unchanged archive.
+                issues["duplicateSourceRowsQuarantined"] += 1
+                db.execute("INSERT INTO source_quarantine VALUES(?,?,?,?,?)", (
+                    edition, row_number, native, "duplicateSourceIdentity", canonical_json(product)))
+                continue
             name, search_names = _off_names(product)
             if not native or not name or len(native) > 64:
                 issues["missingProductIdentityOrName"] += 1
