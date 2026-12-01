@@ -25,6 +25,9 @@ import org.json.JSONObject
 internal fun NutritionSettings(app: FitnessSummaryApp, owner: String, profile: NutritionProfile,
                                targets: NutritionTargets, onClose: () -> Unit) {
     val repo = app.nutritionRepository
+    val initialJson = rememberSaveable(owner) { NutritionJson.profile(profile).toString() }
+    val initialVersion = rememberSaveable(owner) { profile.localVersion }
+    val initial = remember(initialJson, initialVersion, owner) { NutritionJson.profile(JSONObject(initialJson)).copy(localVersion = initialVersion, localOwnerId = owner) }
     var url by rememberSaveable { mutableStateOf(repo.serverUrl) }
     var energy by rememberSaveable { mutableStateOf(profile.energyKcal?.let(::inputNumber).orEmpty()) }
     var protein by rememberSaveable { mutableStateOf(profile.proteinG?.let(::inputNumber).orEmpty()) }
@@ -34,6 +37,13 @@ internal fun NutritionSettings(app: FitnessSummaryApp, owner: String, profile: N
     var adjustment by rememberSaveable { mutableStateOf(inputNumber(profile.energyAdjustmentKcal)) }
     var reference by rememberSaveable { mutableStateOf(profile.referenceProfile) }
     var goal by rememberSaveable { mutableStateOf(profile.goal) }
+    var adaptiveEnabled by rememberSaveable { mutableStateOf(initial.adaptivePolicy?.enabled ?: false) }
+    var trendMin by rememberSaveable { mutableStateOf(initial.adaptivePolicy?.trendMinKgPerWeek?.let(::inputNumber).orEmpty()) }
+    var trendMax by rememberSaveable { mutableStateOf(initial.adaptivePolicy?.trendMaxKgPerWeek?.let(::inputNumber).orEmpty()) }
+    var adaptiveStep by rememberSaveable { mutableStateOf(initial.adaptivePolicy?.stepKcal?.let(::inputNumber).orEmpty()) }
+    var adjustmentMin by rememberSaveable { mutableStateOf(initial.adaptivePolicy?.lowerAdjustmentKcal?.let(::inputNumber).orEmpty()) }
+    var adjustmentMax by rememberSaveable { mutableStateOf(initial.adaptivePolicy?.upperAdjustmentKcal?.let(::inputNumber).orEmpty()) }
+    var reviewDays by rememberSaveable { mutableStateOf(initial.adaptivePolicy?.reviewIntervalDays?.toString().orEmpty()) }
     var custom by rememberSaveable { mutableStateOf(JSONObject(profile.nutrientTargets).toString()) }
     var customId by rememberSaveable { mutableStateOf("vitamin_d_ug") }
     var customValue by rememberSaveable { mutableStateOf("") }
@@ -80,11 +90,11 @@ internal fun NutritionSettings(app: FitnessSummaryApp, owner: String, profile: N
                     item {
                         NutritionCard {
                             Text("Цели на день", style = MaterialTheme.typography.titleMedium)
-                            Text("Автоматический ориентир энергии: средний общий расход за 14 завершённых дней, если есть хотя бы 7 дней с данными. Сейчас доступно ${targets.expenditureDays} дней.", style = MaterialTheme.typography.bodySmall)
+                            Text("Расходный ориентир: средний зарегистрированный общий расход за 14 прошлых дат при наличии хотя бы 7 дней с данными. Сейчас доступно ${targets.expenditureDays} дней. Прошлая дата сама по себе не доказывает полноту измерений.", style = MaterialTheme.typography.bodySmall)
                             targets.energyKcal?.let { Text("Текущий ориентир: ${nf(it)} ккал") }
                             ChoiceField("Направление", goal, listOf("maintain" to "Поддержание", "lose" to "Снижение", "gain" to "Набор")) { goal = it }
                             NumberField("Поправка к расходу, ккал (может быть отрицательной)", adjustment, { adjustment = it })
-                            Text("Поправка задаётся вами. Изменения воды и веса не снижают цель автоматически.", style = MaterialTheme.typography.bodySmall)
+                            Text("Поправка задаётся вами. Настроенное ниже правило может предложить шаг; без подтверждения цель не меняется. Ручная цель энергии имеет приоритет над поправкой.", style = MaterialTheme.typography.bodySmall)
                             NumberField("Моя цель энергии, ккал", energy, { energy = it }, "Пусто — оценка по расходу")
                             NumberField("Белки, г", protein, { protein = it }, "Пусто — 20% энергии")
                             NumberField("Жиры, г", fat, { fat = it }, "Пусто — 30% энергии")
@@ -92,6 +102,25 @@ internal fun NutritionSettings(app: FitnessSummaryApp, owner: String, profile: N
                             NumberField("Клетчатка, г", fiber, { fiber = it }, "Пусто — выбранный справочный ориентир")
                             Text("20/30/50% — редактируемое начальное распределение. Оно не является индивидуальной лечебной или спортивной нормой. Усвояемые углеводы учитываются отдельно.", style = MaterialTheme.typography.bodySmall)
                             targets.averageWeightKg?.let { Text("Средняя масса за 4 недели: ${nf(it)} кг", style = MaterialTheme.typography.bodySmall) }
+                            NutritionTargetExplanation(profile, targets)
+                        }
+                    }
+                    item {
+                        NutritionCard {
+                            Text("Моё правило адаптации", style = MaterialTheme.typography.titleMedium)
+                            Row {
+                                Switch(adaptiveEnabled, { adaptiveEnabled = it }, enabled = !busy)
+                                Text("Предлагать подтверждаемые изменения", modifier = Modifier.padding(12.dp))
+                            }
+                            Text("Все числа задаёте вы. Правило сравнивает наблюдаемый тренд массы с вашим диапазоном и предлагает ваш шаг; кг не переводятся в ккал.", style = MaterialTheme.typography.bodySmall)
+                            NumberField("Нижняя граница тренда, кг/неделю", trendMin, { trendMin = it })
+                            NumberField("Верхняя граница тренда, кг/неделю", trendMax, { trendMax = it }, "Снижение: обе границы отрицательные; набор: положительные; поддержание: диапазон включает 0.")
+                            NumberField("Мой шаг поправки, ккал", adaptiveStep, { adaptiveStep = it })
+                            NumberField("Нижняя граница поправки, ккал", adjustmentMin, { adjustmentMin = it })
+                            NumberField("Верхняя граница поправки, ккал", adjustmentMax, { adjustmentMax = it })
+                            NumberField("Интервал пересмотра, целых дней", reviewDays, { reviewDays = it })
+                            Text("Границы поправки поддерживают −1500…1500 ккал, шаг — до 3000, интервал — 1…365 дней. Это ограничения формата приложения, не рекомендованные значения.", style = MaterialTheme.typography.bodySmall)
+                            Text("Предложение доступно в «Динамике» после проверки 28 прошлых дней питания/расхода, измерений массы и учтённых тренировок. Отсутствующий эпизод нельзя автоматически считать отдыхом: полноту периода подтверждаете вы.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     item {
@@ -121,16 +150,22 @@ internal fun NutritionSettings(app: FitnessSummaryApp, owner: String, profile: N
                         }
                     }
                     item {
+                        if (profile.localVersion != initialVersion) Text("Настройки изменились после открытия. Ваши поля сохранены здесь; закройте и откройте настройки заново перед переносом правок.", color = MaterialTheme.colorScheme.error)
                         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         Button(onClick = { perform {
                             check(repo.owner.value == owner) { "Аккаунт изменился. Откройте настройки заново." }
                             val j = JSONObject(custom)
-                            val updated = profile.copy(energyKcal = optionalNumber(energy), proteinG = optionalNumber(protein), fatG = optionalNumber(fat),
+                            fun signed(text: String): Double? = if (text.isBlank()) null else requiredNumber(text, allowNegative = true)
+                            val policy = if (!adaptiveEnabled && initial.adaptivePolicy == null && listOf(trendMin, trendMax, adaptiveStep, adjustmentMin, adjustmentMax, reviewDays).all { it.isBlank() }) null
+                                else NutritionAdaptivePolicy(adaptiveEnabled, signed(trendMin), signed(trendMax), optionalNumber(adaptiveStep),
+                                    signed(adjustmentMin), signed(adjustmentMax), if (reviewDays.isBlank()) null else requireNotNull(reviewDays.trim().toIntOrNull()) { "Интервал пересмотра должен быть целым числом дней" })
+                            val updated = initial.copy(energyKcal = optionalNumber(energy), proteinG = optionalNumber(protein), fatG = optionalNumber(fat),
                                 carbohydrateG = optionalNumber(carbs), fiberG = optionalNumber(fiber), referenceProfile = reference, goal = goal,
                                 energyAdjustmentKcal = requiredNumber(adjustment, allowNegative = true),
-                                nutrientTargets = j.keys().asSequence().associateWith { j.getDouble(it) })
-                            repo.setServerUrl(url.trim())
+                                nutrientTargets = j.keys().asSequence().associateWith { j.getDouble(it) }, adaptivePolicy = policy)
+                            val endpoint = if (url.isBlank()) "" else NutritionApi.normalizeEndpoint(url.trim())
                             repo.saveProfile(updated)
+                            repo.setServerUrl(endpoint)
                             app.nutritionSync.enqueueNow()
                             onClose()
                         } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Сохраняем…" else "Сохранить настройки") }

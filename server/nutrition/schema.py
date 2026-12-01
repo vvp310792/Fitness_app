@@ -174,6 +174,141 @@ class Recipe(Model):
         return self
 
 
+class AdaptivePolicy(Model):
+    enabled: bool = False
+    trendMinKgPerWeek: float | None = None
+    trendMaxKgPerWeek: float | None = None
+    stepKcal: float | None = Field(default=None, gt=0, le=3000)
+    lowerAdjustmentKcal: float | None = Field(default=None, ge=-1500, le=1500)
+    upperAdjustmentKcal: float | None = Field(default=None, ge=-1500, le=1500)
+    reviewIntervalDays: int | None = Field(default=None, ge=1, le=365)
+
+    @model_validator(mode="after")
+    def explicit_rule(self):
+        if self.enabled and any(value is None for value in (
+                self.trendMinKgPerWeek, self.trendMaxKgPerWeek, self.stepKcal,
+                self.lowerAdjustmentKcal, self.upperAdjustmentKcal, self.reviewIntervalDays)):
+            raise ValueError("enabled adaptive policy requires every rule value")
+        if (self.trendMinKgPerWeek is not None and self.trendMaxKgPerWeek is not None
+                and self.trendMinKgPerWeek > self.trendMaxKgPerWeek):
+            raise ValueError("adaptive trend bounds are reversed")
+        if (self.lowerAdjustmentKcal is not None and self.upperAdjustmentKcal is not None
+                and self.lowerAdjustmentKcal > self.upperAdjustmentKcal):
+            raise ValueError("adaptive adjustment bounds are reversed")
+        return self
+
+    def require_context(self, goal, adjustments):
+        if not self.enabled:
+            return
+        if ((goal == "maintain" and not self.trendMinKgPerWeek <= 0 <= self.trendMaxKgPerWeek)
+                or (goal == "lose" and not self.trendMaxKgPerWeek < 0)
+                or (goal == "gain" and not self.trendMinKgPerWeek > 0)):
+            raise ValueError("adaptive trend interval disagrees with goal")
+        if any(not self.lowerAdjustmentKcal <= value <= self.upperAdjustmentKcal for value in adjustments):
+            raise ValueError("adjustment is outside the explicit adaptive policy bounds")
+
+
+class AdaptiveEvidence(Model):
+    windowStart: str
+    windowEnd: str
+    registeredEnergyDays: int = Field(ge=28, le=28)
+    completeIntakeDays: int = Field(ge=28, le=28)
+    estimatedIntakeDays: int = Field(ge=0, le=28)
+    meanIntakeKcal: float = Field(ge=0, le=1e10)
+    weightStartKg: float = Field(gt=0, le=500)
+    weightEndKg: float = Field(gt=0, le=500)
+    weightElapsedDays: float = Field(gt=0, le=28)
+    weightTrendKgPerWeek: float
+    weightStartDays: int = Field(ge=3, le=7)
+    weightEndDays: int = Field(ge=3, le=7)
+    weightSource: str = Field(min_length=1, max_length=100)
+    trainingEpisodes: int = Field(ge=0, le=100000)
+    trainingKnownDurationEpisodes: int = Field(ge=0, le=100000)
+    trainingDays: int = Field(ge=0, le=28)
+    trainingSecondsFirstWeek: float = Field(ge=0, le=1e9)
+    trainingSecondsLastWeek: float = Field(ge=0, le=1e9)
+    trainingEpisodesFirstWeek: int = Field(ge=0, le=100000)
+    trainingEpisodesLastWeek: int = Field(ge=0, le=100000)
+    _iso_dates = field_validator("windowStart", "windowEnd")(Meal.iso_date.__func__)
+
+    @field_validator("weightSource")
+    @classmethod
+    def nonblank_weight_source(cls, value):
+        if not value.strip():
+            raise ValueError("weight source must be nonblank")
+        return value
+
+    @model_validator(mode="after")
+    def complete_window(self):
+        if (date.fromisoformat(self.windowEnd) - date.fromisoformat(self.windowStart)).days != 27:
+            raise ValueError("adaptive evidence requires a 28-day inclusive window")
+        if self.trainingKnownDurationEpisodes != self.trainingEpisodes:
+            raise ValueError("adaptive evidence requires duration coverage for every training episode")
+        return self
+
+
+class TargetDecision(Model):
+    date: str
+    createdAtMillis: int = Field(ge=0)
+    algorithmVersion: Literal["adaptive-v1"]
+    goal: Literal["maintain", "lose", "gain"]
+    policy: AdaptivePolicy
+    previousAdjustmentKcal: float = Field(ge=-1500, le=1500)
+    nextAdjustmentKcal: float = Field(ge=-1500, le=1500)
+    baselineKcal: float = Field(gt=0, le=20000)
+    previousTargetKcal: float = Field(gt=0, le=20000)
+    nextTargetKcal: float = Field(gt=0, le=20000)
+    inputFingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    trainingCoverageConfirmed: Literal[True]
+    evidence: AdaptiveEvidence
+    _iso_date = field_validator("date")(Meal.iso_date.__func__)
+
+    @field_validator("trainingCoverageConfirmed", mode="before")
+    @classmethod
+    def explicit_confirmation(cls, value):
+        # Literal[True] alone also accepts numeric 1; the wire contract does not.
+        if value is not True:
+            raise ValueError("training coverage requires explicit true confirmation")
+        return value
+
+    @model_validator(mode="after")
+    def confirmed_rule_snapshot(self):
+        if not self.policy.enabled:
+            raise ValueError("target decision requires an enabled complete policy snapshot")
+        self.policy.require_context(self.goal, (self.previousAdjustmentKcal, self.nextAdjustmentKcal))
+        delta = abs(self.nextAdjustmentKcal - self.previousAdjustmentKcal)
+        # Match Android's computational roundoff allowance only. Trend and user
+        # bounds retain their exact comparisons; no policy values are supplied.
+        tolerance = max(1e-9, abs(self.policy.stepKcal) * 1e-12)
+        if delta == 0 or (delta > self.policy.stepKcal and delta - self.policy.stepKcal > tolerance):
+            raise ValueError("target decision must change the adjustment by at most the explicit step")
+        def agrees(actual, expected):
+            return math.isfinite(expected) and abs(actual - expected) <= max(1e-9, abs(expected) * 1e-12)
+
+        for adjustment, target in ((self.previousAdjustmentKcal, self.previousTargetKcal),
+                                   (self.nextAdjustmentKcal, self.nextTargetKcal)):
+            expected = self.baselineKcal + adjustment
+            if not 0 < expected <= 20000 or not agrees(target, expected):
+                raise ValueError("target must equal baseline plus its adjustment")
+        expected_rate = ((self.evidence.weightEndKg - self.evidence.weightStartKg) * 7
+                         / self.evidence.weightElapsedDays)
+        if not agrees(self.evidence.weightTrendKgPerWeek, expected_rate):
+            raise ValueError("weight trend must agree with measured change and elapsed days")
+        # Direction uses recomputed evidence, so a roundoff allowance cannot move
+        # an in-range trend across a user's exact boundary and justify a step.
+        if expected_rate > self.policy.trendMaxKgPerWeek:
+            correct_direction = self.nextAdjustmentKcal < self.previousAdjustmentKcal
+        elif expected_rate < self.policy.trendMinKgPerWeek:
+            correct_direction = self.nextAdjustmentKcal > self.previousAdjustmentKcal
+        else:
+            correct_direction = False
+        if not correct_direction:
+            raise ValueError("adjustment direction must follow an out-of-range measured trend")
+        if date.fromisoformat(self.date) <= date.fromisoformat(self.evidence.windowEnd):
+            raise ValueError("target decision date must follow the evidence window")
+        return self
+
+
 class Profile(Model):
     energyKcal: float | None = Field(default=None, gt=0, le=20000)
     proteinG: float | None = Field(default=None, gt=0, le=2000)
@@ -184,6 +319,7 @@ class Profile(Model):
     nutrientTargets: dict[str, float] = Field(default_factory=dict, max_length=600)
     goal: Literal["maintain", "lose", "gain"] = "maintain"
     energyAdjustmentKcal: float = Field(default=0, ge=-1500, le=1500)
+    adaptivePolicy: AdaptivePolicy | None = None
 
     @field_validator("nutrientTargets")
     @classmethod
@@ -193,10 +329,16 @@ class Profile(Model):
                 raise ValueError("invalid nutrient target")
         return values
 
+    @model_validator(mode="after")
+    def valid_adaptive_context(self):
+        if self.adaptivePolicy is not None:
+            self.adaptivePolicy.require_context(self.goal, (self.energyAdjustmentKcal,))
+        return self
+
 
 class Mutation(Model):
     mutationId: str
-    kind: Literal["meal", "day", "recipe", "profile"]
+    kind: Literal["meal", "day", "recipe", "profile", "target_decision"]
     id: str = Field(min_length=1, max_length=100)
     baseRevision: int = Field(default=0, ge=0)
     deleted: bool = False
@@ -210,7 +352,7 @@ class Mutation(Model):
 
     @model_validator(mode="after")
     def payload_type(self):
-        if self.kind in ("meal", "recipe"):
+        if self.kind in ("meal", "recipe", "target_decision"):
             UUID(self.id)
         elif self.kind == "day":
             if date.fromisoformat(self.id).isoformat() != self.id:
@@ -218,14 +360,16 @@ class Mutation(Model):
         elif self.id != "default":
             raise ValueError("profile ID must be default")
         if not self.deleted:
-            {"meal": Meal, "day": Day, "recipe": Recipe, "profile": Profile}[self.kind].model_validate(self.payload)
+            {"meal": Meal, "day": Day, "recipe": Recipe, "profile": Profile,
+             "target_decision": TargetDecision}[self.kind].model_validate(self.payload)
             if self.kind == "day" and self.payload["date"] != self.id:
                 raise ValueError("day payload and ID disagree")
             if self.kind == "meal" and self.payload.get("id") not in (None, "", self.id):
                 raise ValueError("meal payload and ID disagree")
         elif self.payload:
             # Tombstones may keep an exact valid snapshot for restoration, but never arbitrary content.
-            {"meal": Meal, "day": Day, "recipe": Recipe, "profile": Profile}[self.kind].model_validate(self.payload)
+            {"meal": Meal, "day": Day, "recipe": Recipe, "profile": Profile,
+             "target_decision": TargetDecision}[self.kind].model_validate(self.payload)
         return self
 
 

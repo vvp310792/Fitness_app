@@ -6,7 +6,7 @@ import org.json.JSONObject
 object NutritionMerge {
     fun wireRecord(owner: String, j: JSONObject): NutritionRecord {
         val kind = j.getString("kind")
-        require(kind in setOf("meal", "day", "recipe", "profile"))
+        require(kind in setOf("meal", "day", "recipe", "profile", "target_decision"))
         val id = j.getString("id")
         require(id.isNotBlank() && id.length <= 128)
         val revision = j.getLong("revision")
@@ -18,6 +18,7 @@ object NutritionMerge {
             "day" -> { require(id == payload.getString("date")); java.time.LocalDate.parse(id) }
             "recipe" -> NutritionJson.recipe(payload, id)
             "profile" -> { require(id == "default"); NutritionJson.profile(payload) }
+            "target_decision" -> NutritionAdaptiveJson.decision(payload, id)
         }
         return NutritionRecord(owner, kind, id, payload.optString("date", ""), payload.toString(),
             revision = revision, dirty = false, deleted = deleted)

@@ -69,11 +69,13 @@ private fun OwnerNutritionScreen(app: FitnessSummaryApp, owner: String) {
     val recipesRead = readScreen(remember(repo) { repo.observeRecipes() }, retry)
     val conflictsRead = readScreen(remember(repo) { repo.observeConflicts() }, retry)
     val problemsRead = readScreen(remember(repo) { repo.observeProblems() }, retry)
+    val decisionsRead = readScreen(remember(repo) { repo.observeTargetDecisions() }, retry)
+    val archiveRead = readScreen(remember(app) { app.unifiedRead.observeArchive() }, retry)
     val sync by app.nutritionSync.state.collectAsState(initial = NutritionSyncState(ownerId = owner))
     val meals = mealsRead.value.orEmpty()
     val days = daysRead.value.orEmpty()
     val recipes = recipesRead.value.orEmpty()
-    val profile = profileRead.value ?: NutritionProfile()
+    val profile = profileRead.value ?: NutritionProfile(localOwnerId = owner)
     val allTotals = remember(meals, days) { NutritionAnalytics.days(meals, days) }
     val date = selectedDate.toString()
     val selectedMeals = meals.filter { it.date == date }
@@ -82,18 +84,19 @@ private fun OwnerNutritionScreen(app: FitnessSummaryApp, owner: String) {
     val energyFlow = remember(app, today) {
         val from = today.minusDays(365).toEpochDay()
         val to = today.toEpochDay()
-        combine(app.unifiedRead.observeHealthDays(from, to), app.unifiedRead.observeGarminDays(from, to),
-            app.unifiedRead.observeGarminSleeps(from, to), app.database.fitDayDao().observeRange(from, to)) { h, g, s, f ->
+        combine(app.unifiedRead.observeHealthDays(from, to, waitForSnapshot = true), app.unifiedRead.observeGarminDays(from, to, waitForSnapshot = true),
+            app.unifiedRead.observeGarminSleeps(from, to, waitForSnapshot = true), app.database.fitDayDao().observeRange(from, to)) { h, g, s, f ->
             DayView.mergeRange(h.map { it.summary }, g, s, f)
         }
     }
     val expenditureRead = readScreen(energyFlow, retry)
     val bodyRead = readScreen(remember(app, today) {
-        app.unifiedRead.observeBodyDays(today.minusDays(365).toEpochDay(), today.toEpochDay())
+        app.unifiedRead.observeBodyDays(today.minusDays(365).toEpochDay(), today.toEpochDay(), waitForSnapshot = true)
     }, retry)
     val expenditure = expenditureRead.value.orEmpty()
     val body = bodyRead.value.orEmpty()
     val targets = remember(profile, expenditure, body, today) { NutritionAnalytics.targets(profile, expenditure, body, today) }
+    val adaptiveFitness = remember(owner, expenditure, body, archiveRead.value) { NutritionAdaptiveInputs.from(owner, expenditure, body, archiveRead.value) }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Питание") }, actions = {
@@ -193,8 +196,16 @@ private fun OwnerNutritionScreen(app: FitnessSummaryApp, owner: String) {
                     }
                 }
                 "Динамика" -> item {
-                    ReadStatus(listOf(expenditureRead, bodyRead), { retry++ })
+                    ReadStatus(listOf(expenditureRead, bodyRead, archiveRead, decisionsRead), { retry++ })
                     NutritionTrends(allTotals, expenditure, body, today, targets, profile)
+                    val notReady = listOf(mealsRead, daysRead, profileRead, problemsRead, expenditureRead, bodyRead, archiveRead, decisionsRead, conflictsRead)
+                        .any { !it.loaded || it.failed }
+                    val blocks = buildList {
+                        if (notReady) add("Не все источники прочитаны: дождитесь данных или повторите чтение.")
+                        if (problemsRead.value.orEmpty().isNotEmpty()) add("Есть непрочитанные записи дневника; перед адаптацией проверьте их.")
+                        if (conflictsRead.value.orEmpty().isNotEmpty()) add("Сначала разрешите конфликты синхронизации дневника.")
+                    }
+                    NutritionAdaptivePanel(repo, profile, allTotals, adaptiveFitness, decisionsRead.value.orEmpty(), today, blocks) { settings = true }
                 }
                 "Нутриенты" -> {
                     item {
@@ -287,7 +298,7 @@ private fun NutritionSummary(day: NutritionDayTotal, targets: NutritionTargets) 
         Text("Подтверждено за день", style = MaterialTheme.typography.titleMedium)
         val energy = day.nutrient("energy_kcal")
         Text("${amount(energy)} ккал", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        targets.energyKcal?.let { Text("Цель ${nf(it)} ккал", style = MaterialTheme.typography.bodySmall) }
+        targets.energyKcal?.let { Text("${if (targets.manualEnergy) "Ручная цель" else "Ориентир по расходу"}: ${nf(it)} ккал", style = MaterialTheme.typography.bodySmall) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf("protein_g" to "Белки", "fat_g" to "Жиры", "carbohydrate_g" to "Углеводы").forEach { (id, name) ->
                 Column(Modifier.weight(1f)) { Text(name, style = MaterialTheme.typography.labelMedium); Text("${amount(day.nutrient(id))} г") }
@@ -379,6 +390,7 @@ private fun NutritionTrends(allDays: List<NutritionDayTotal>, expenditure: List<
             Text("Баланс энергии", style = MaterialTheme.typography.titleMedium)
             NutritionChart(NutritionAnalytics.balance(days, expenditure, today), from, today, "kcal", floorAtZero = false)
             Text("Съедено минус общий расход. Только завершённые дни с полным дневником и известной энергией всех позиций.", style = MaterialTheme.typography.bodySmall)
+            Text("Баланс — сравнение зарегистрированных величин, не точный прогноз изменения массы.", style = MaterialTheme.typography.bodySmall)
             if (estimatedEnergyDays > 0) Text("≈ Баланс также зависит от оценок порций и состава питания.", style = MaterialTheme.typography.bodySmall)
         }
         NutritionCard {

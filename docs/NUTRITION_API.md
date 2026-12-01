@@ -18,7 +18,7 @@ Amounts are for the item's `basisQuantity` in `basisUnit`. Null/missing is unkno
 
 `Day`: `date`, `complete: Boolean`. Key=id=date.
 `Recipe`: `name`, `items: List<MealItem>`, `notes`, plus the optional processing/template fields described below. Recipe values are editable snapshots copied to a meal; repeated use does not rewrite old meals.
-`Profile`: key=id=default. Optional nullable manual `energyKcal`, `proteinG`, `fatG`, `carbohydrateG`, `fiberG`; `referenceProfile` (`none`, `adult_male`, `adult_female`), `nutrientTargets` object id -> numeric; `goal` (`maintain`, `lose`, `gain`), `energyAdjustmentKcal` numeric (default 0). Reference age band must be displayed; start referenceProfile=none until selected. Local display preferences need not sync.
+`Profile`: key=id=default. Optional nullable manual `energyKcal`, `proteinG`, `fatG`, `carbohydrateG`, `fiberG`; `referenceProfile` (`none`, `adult_male`, `adult_female`), `nutrientTargets` object id -> numeric; `goal` (`maintain`, `lose`, `gain`), `energyAdjustmentKcal` numeric (default 0); optional nullable `adaptivePolicy` described below. Reference age band must be displayed; start referenceProfile=none until selected. Local display preferences need not sync.
 
 Carbohydrate semantics: `carbohydrate_g` is total/by-difference (USDA 1005); OFF net carbohydrates use `available_carbohydrate_g`. Display which definition is present and never silently sum or interchange them.
 
@@ -39,6 +39,59 @@ Ingredient `quantity`, `basisQuantity`, `basisUnit` (`g`, `ml`, `unit`) and nutr
 
 Recipe validation must preserve the original mutation `payload` without inserting omitted default fields, normalizing its numbers, or trimming provenance text. Exact retry identity therefore remains stable for legacy clients, and explicitly adding a default field is still a changed request under the same mutation ID. Empty tombstones remain empty; retained recipe snapshots are validated by the same rules. Extra fields remain forbidden at recipe and retention-record levels. Ownership continues to come from the verified Firebase token, never a recipe/body field.
 
+## Adaptive targets and confirmed decisions
+
+The existing profile JSON remains valid. An absent or `null` `adaptivePolicy` disables adaptation. A policy is an explicit user rule; its numeric values have no inferred defaults. Protocol ranges validate the representation of the configured rule.
+
+| Policy field | Contract |
+| --- | --- |
+| `enabled` | Strict Boolean, default `false`. |
+| `trendMinKgPerWeek`, `trendMaxKgPerWeek` | Nullable finite numbers, default `null`. When both are supplied, minimum must not exceed maximum. |
+| `stepKcal` | Nullable finite number, `0 < value <= 3000`, default `null`. |
+| `lowerAdjustmentKcal`, `upperAdjustmentKcal` | Nullable finite numbers in `[-1500, 1500]`, default `null`. When both are supplied, lower must not exceed upper. |
+| `reviewIntervalDays` | Nullable strict integer in `[1, 365]`, default `null`. |
+
+An enabled policy requires all six numeric fields. The current profile `energyAdjustmentKcal` must lie within its inclusive adjustment bounds. The trend interval must agree with `goal`: `maintain` includes zero; `lose` has a strictly negative maximum; `gain` has a strictly positive minimum. A disabled policy can retain a partial configuration; supplied values still satisfy their types, finite/range checks and ordering, while goal and current-adjustment compatibility apply when enabled.
+
+Confirmed adjustment history uses a separate `target_decision` record with a UUID `id`. Its payload contains a complete policy and evidence snapshot, independent of the current profile. Disabling or changing a profile's policy leaves earlier decision snapshots valid. The Android UI creates a decision after explicit confirmation and computes the candidate from the configured rule. The server checks the snapshot's internal arithmetic and stores the original values; policy parameters remain user supplied.
+
+| Decision field | Contract |
+| --- | --- |
+| `date` | Canonical `YYYY-MM-DD`, strictly after `evidence.windowEnd`. |
+| `createdAtMillis` | Required strict integer, `>= 0`. |
+| `algorithmVersion` | Exactly `"adaptive-v1"`. |
+| `goal` | `maintain`, `lose` or `gain`. |
+| `policy` | Required complete enabled policy snapshot, compatible with this decision's goal. |
+| `previousAdjustmentKcal`, `nextAdjustmentKcal` | Required finite numbers in `[-1500, 1500]`, both within the snapshot's inclusive adjustment bounds. |
+| `baselineKcal`, `previousTargetKcal`, `nextTargetKcal` | Required finite numbers, `0 < value <= 20000`. Each target must equal the baseline plus its corresponding adjustment, within computational roundoff. |
+| `inputFingerprint` | Exactly 64 lowercase hexadecimal characters (SHA-256). |
+| `trainingCoverageConfirmed` | Required literal Boolean `true`; numeric `1` is invalid. |
+| `evidence` | Required object with the fields below. |
+
+The next adjustment must differ from the previous adjustment. The absolute difference must be at most `policy.stepKcal`; validation allows only computational roundoff of `max(1e-9, abs(stepKcal) * 1e-12)` above that step. Trend and adjustment bounds keep their exact comparisons. A step may be shortened by the user's adjustment bound.
+
+The expected previous/next targets are `baselineKcal + previousAdjustmentKcal` and `baselineKcal + nextAdjustmentKcal`; both computed results must also be finite and in `(0, 20000]`. The expected weight trend is `(weightEndKg - weightStartKg) * 7 / weightElapsedDays` and must be finite. Each stored arithmetic result must differ from its expected result by at most `max(1e-9, abs(expected) * 1e-12)`. The step direction is checked against the **recomputed** weight trend: above the policy maximum requires a lower adjustment; below the minimum requires a higher adjustment; inside the inclusive interval permits no decision. The roundoff allowance cannot move an in-range trend across a user's boundary to justify a step. Validation preserves the supplied payload after these checks.
+
+| Evidence field | Contract |
+| --- | --- |
+| `windowStart`, `windowEnd` | Required canonical dates; `windowEnd - windowStart` is exactly 27 calendar days, making a 28-day inclusive window. |
+| `registeredEnergyDays`, `completeIntakeDays` | Required strict integers, each exactly `28`. |
+| `estimatedIntakeDays` | Required strict integer in `[0, 28]`. |
+| `meanIntakeKcal` | Required finite number in `[0, 1e10]`; explicit zero remains zero. |
+| `weightStartKg`, `weightEndKg` | Required finite numbers, `0 < value <= 500`. |
+| `weightElapsedDays` | Required finite number, `0 < value <= 28`. |
+| `weightTrendKgPerWeek` | Required finite number. |
+| `weightStartDays`, `weightEndDays` | Required strict integers in `[3, 7]`. |
+| `weightSource` | Required nonblank string of at most 100 characters; validation preserves its text. |
+| `trainingEpisodes`, `trainingKnownDurationEpisodes` | Required strict integers in `[0, 100000]`; the two counts must be equal. |
+| `trainingDays` | Required strict integer in `[0, 28]`. |
+| `trainingSecondsFirstWeek`, `trainingSecondsLastWeek` | Required finite numbers in `[0, 1e9]`. |
+| `trainingEpisodesFirstWeek`, `trainingEpisodesLastWeek` | Required strict integers in `[0, 100000]`. |
+
+All profile, policy, decision and evidence objects forbid extra fields. Runtime `localOwnerId` and `localVersion` are excluded from JSON. Ownership comes from verified Firebase authentication; the existing mutation `baseRevision` protects the owner-scoped profile and decision records. Decisions use the ordinary versioned storage protocol; the Android UI exposes creation and history, and the server does not claim an append-only ledger.
+
+Validation preserves the original mutation `payload`, including omitted/null fields, numeric representations and source text. It must not insert model defaults or serialize a normalized profile/decision back into that payload. An identical retry remains idempotent; adding an explicit default to an omitted field changes the request under the same mutation ID. Empty tombstones stay empty; nonempty retained snapshots use the same validation rules.
+
 ## Endpoints
 
 `GET /healthz` -> minimal service/version without private counts. Other endpoints below require auth.
@@ -47,7 +100,7 @@ Recipe validation must preserve the original mutation `payload` without insertin
 `GET /v1/foods/{food_id}` -> Food (URL encode colon etc).
 
 `POST /v1/sync` request:
-`{deviceId: String, cursor: Long=0, mutations:[{mutationId: UUID, kind: meal|day|recipe|profile, id: String, baseRevision: Long=0, deleted: Boolean=false, payload: object}]}`.
+`{deviceId: String, cursor: Long=0, mutations:[{mutationId: UUID, kind: meal|day|recipe|profile|target_decision, id: String, baseRevision: Long=0, deleted: Boolean=false, payload: object}]}`.
 Response:
 `{cursor: Long, hasMore: Boolean, applied:[{mutationId,record: Record}], conflicts:[{mutationId,record: Record?}], changes:[Record]}`.
 Record: `{kind,id,revision:Long,deleted:Boolean,payload:object}`. Cursor follows monotonically increasing server change sequence scoped to owner; page at 200 records. Client retries same mutation ID only with identical request. Reusing an ID with different payload is a 409 error. CAS conflicts are explicit; never overwrite a dirty local record with a server update, preserve both and expose resolution. An applied mutation only clears dirty if the local generation is still the generation sent. Applied replies may be duplicated in changes; merge idempotently. Pull cursor must not skip unseen changes on partial page. Tombstones persist.

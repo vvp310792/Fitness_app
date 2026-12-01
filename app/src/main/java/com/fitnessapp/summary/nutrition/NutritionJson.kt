@@ -95,13 +95,15 @@ object NutritionJson {
         put("fiberG", v.fiberG ?: JSONObject.NULL); put("referenceProfile", v.referenceProfile)
         put("goal", v.goal); put("energyAdjustmentKcal", v.energyAdjustmentKcal)
         put("nutrientTargets", JSONObject(v.nutrientTargets))
+        v.adaptivePolicy?.let { put("adaptivePolicy", NutritionAdaptiveJson.policy(it)) }
     }
     fun profile(j: JSONObject): NutritionProfile = NutritionProfile(
         energyKcal = numberOrNull(j, "energyKcal"), proteinG = numberOrNull(j, "proteinG"),
         fatG = numberOrNull(j, "fatG"), carbohydrateG = numberOrNull(j, "carbohydrateG"),
         fiberG = numberOrNull(j, "fiberG"), referenceProfile = j.optString("referenceProfile", "none"),
         goal = j.optString("goal", "maintain"), energyAdjustmentKcal = numberOrNull(j, "energyAdjustmentKcal") ?: 0.0,
-        nutrientTargets = j.optJSONObject("nutrientTargets")?.let { n -> n.keys().asSequence().associateWith { requiredNumber(n, it) } } ?: emptyMap()
+        nutrientTargets = j.optJSONObject("nutrientTargets")?.let { n -> n.keys().asSequence().associateWith { requiredNumber(n, it) } } ?: emptyMap(),
+        adaptivePolicy = if (!j.has("adaptivePolicy") || j.isNull("adaptivePolicy")) null else NutritionAdaptiveJson.policy(j.getJSONObject("adaptivePolicy"))
     ).also(NutritionValidation::profile)
 
     fun food(j: JSONObject): FoodReference = FoodReference(

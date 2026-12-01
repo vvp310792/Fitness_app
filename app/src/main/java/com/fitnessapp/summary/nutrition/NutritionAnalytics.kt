@@ -63,6 +63,14 @@ data class NutritionTargets(
 object NutritionAnalytics {
     val coreIds = listOf("energy_kcal", "protein_g", "fat_g", "carbohydrate_g", "fiber_g")
 
+    /** Arithmetic consistency of goal fields, not a claim that every food uses these factors. */
+    fun macroTargetEnergy(targets: NutritionTargets): Double? {
+        val p = targets.proteinG ?: return null
+        val f = targets.fatG ?: return null
+        val c = targets.carbohydrateG ?: return null
+        return (4 * p + 9 * f + 4 * c).takeIf { it.isFinite() }
+    }
+
     /** Accept only a single, explicit basis. No density/IU/DFE or net-carb guesses. */
     fun totals(items: List<NutritionItem>): List<NutrientTotal> {
         val actual = items.filter { it.quantity > 0 && it.quantity.isFinite() &&

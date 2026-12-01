@@ -228,13 +228,36 @@ class Catalog:
         phrase = " AND ".join('"' + token.replace('"', '""') + '"*' for token in tokens)
         # Exact barcodes and IDs also work; SQL and FTS grammar never receive raw user text.
         with self.connect() as db:
-            rows = db.execute("""SELECT f.*,s.source,s.version,s.source_url,s.license
+            cursor = db.execute("""SELECT f.id,f.edition,f.native_id,f.name,f.brand,f.barcode,
+                    f.basis_quantity,f.basis_unit,f.data_type,
+                    s.source,s.version,s.source_url,s.license,s.priority,x.rank AS search_rank
                 FROM foods_fts x JOIN foods f ON f.rowid=x.rowid JOIN source_editions s ON s.edition=f.edition
-                WHERE foods_fts MATCH ? AND s.status='ready' AND f.name<>'' AND f.data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')
+                WHERE foods_fts MATCH ? AND x.rank MATCH 'bm25()' AND s.status='ready' AND f.name<>'' AND f.data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')
                 AND NOT EXISTS (SELECT 1 FROM foods n JOIN source_editions ns ON ns.edition=n.edition
                     WHERE n.native_id=f.native_id AND ns.source=s.source AND ns.status='ready'
                     AND n.name<>'' AND n.data_type NOT IN ('sample_food','market_acquisition','sub_sample_food','agricultural_acquisition')
                     AND (ns.priority>s.priority OR (ns.priority=s.priority AND ns.edition>s.edition)))
-                ORDER BY bm25(foods_fts), CASE f.data_type WHEN 'foundation_food' THEN 0 WHEN 'sr_legacy_food' THEN 1 ELSE 2 END,
-                    s.priority DESC, f.id LIMIT ?""", (phrase, min(max(limit, 1), 50) + 1)).fetchall()
-            return {"foods": [self._food(db, row) for row in rows[:limit]], "hasMore": len(rows) > limit}
+                ORDER BY x.rank""", (phrase,))
+            # A sole ORDER BY rank lets FTS5 deliver an ordered cursor instead
+            # of hydrating/sorting every match (120k for "apple" in full FDC).
+            # Explicit bm25() preserves the former ranking even if the FTS
+            # default rank mapping changes. See sqlite.org/fts5.html, section 5.2.
+            # Read ALL ties at the page boundary before applying the exact
+            # former type/edition/id tie-breakers. Never use an arbitrary
+            # candidate cap, which could hide the winning edition or food.
+            rows, boundary, has_more = [], None, False
+            try:
+                for row in cursor:
+                    if boundary is not None and row["search_rank"] > boundary:
+                        has_more = True
+                        break
+                    rows.append(row)
+                    if len(rows) == limit:
+                        boundary = row["search_rank"]
+            finally:
+                cursor.close()
+            rows.sort(key=lambda row: (
+                row["search_rank"], {"foundation_food": 0, "sr_legacy_food": 1}.get(row["data_type"], 2),
+                -row["priority"], row["id"]))
+            return {"foods": [self._food(db, row) for row in rows[:limit]],
+                    "hasMore": has_more or len(rows) > limit}

@@ -23,7 +23,8 @@ import java.util.UUID
 
 /** Local edits always finish first; only the background coordinator contacts bioinfo. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class NutritionRepository(context: Context, private val database: NutritionDatabase = NutritionDatabase.getInstance(context)) {
+class NutritionRepository(context: Context, private val database: NutritionDatabase = NutritionDatabase.getInstance(context),
+                          private val adaptiveFitnessReader: (suspend (String, LocalDate) -> NutritionAdaptiveFitness)? = null) {
     private val context = context.applicationContext
     private val dao = database.dao()
     private val preferences = context.getSharedPreferences("nutrition_connection", Context.MODE_PRIVATE)
@@ -56,8 +57,13 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
         }.sortedBy { it.name.lowercase() }
     }
     fun observeProfile(): Flow<NutritionProfile> = allRecords.map { rows ->
-        rows.firstOrNull { it.kind == "profile" && !it.deleted }?.let { runCatching { NutritionJson.profile(JSONObject(it.payloadJson)) }.getOrNull() }
-            ?: NutritionProfile()
+        rows.firstOrNull { it.kind == "profile" && !it.deleted }?.let { runCatching { localProfile(it) }.getOrNull() }
+            ?: NutritionProfile(localOwnerId = owner.value)
+    }
+    fun observeTargetDecisions(): Flow<List<NutritionTargetDecision>> = allRecords.map { rows ->
+        rows.filter { it.kind == "target_decision" && !it.deleted }.mapNotNull {
+            runCatching { NutritionAdaptiveJson.decision(JSONObject(it.payloadJson), it.id) }.getOrNull()
+        }.sortedWith(compareByDescending<NutritionTargetDecision> { it.date }.thenByDescending { it.createdAtMillis })
     }
     fun observeConflicts(): Flow<List<NutritionConflict>> = allRecords.map { rows ->
         rows.filter { it.conflictJson != null }.map { row ->
@@ -184,11 +190,61 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
             }
         }
 
-    suspend fun saveProfile(profile: NutritionProfile) = ownerIO { capturedOwner ->
-        NutritionValidation.profile(profile)
-        database.withTransaction { requireOwner(capturedOwner); putPayload(capturedOwner, "profile", "default", NutritionJson.profile(profile)) }
-        onChange()
+    suspend fun getProfile(): NutritionProfile = ownerIO { capturedOwner ->
+        dao.record(capturedOwner, "profile", "default")?.takeUnless { it.deleted }?.let(::localProfile)
+            ?: NutritionProfile(localOwnerId = capturedOwner)
     }
+
+    suspend fun saveProfile(profile: NutritionProfile): NutritionProfile = ownerIO(profile.localOwnerId
+        ?: throw NutritionFailure("owner_changed", "Откройте настройки в исходном аккаунте.")) { capturedOwner ->
+        NutritionValidation.profile(profile)
+        val saved = database.withTransaction {
+            requireOwner(capturedOwner)
+            NutritionEditGuard.requireCurrent(capturedOwner, profile, dao.record(capturedOwner, "profile", "default"))
+            localProfile(putPayload(capturedOwner, "profile", "default", NutritionJson.profile(profile)))
+        }
+        onChange()
+        saved
+    }
+
+    /** One local transaction applies exactly the reviewed step and appends its independent audit record. */
+    suspend fun applyAdaptiveProposal(proposal: NutritionAdaptiveProposal, confirmedFingerprint: String): NutritionTargetDecision =
+        ownerIO(proposal.ownerId) { capturedOwner ->
+            if (confirmedFingerprint != proposal.decision.inputFingerprint) throw adaptiveChanged()
+            val today = LocalDate.now()
+            if (proposal.decision.date != today.toString()) throw adaptiveChanged()
+            val fitness = adaptiveFitnessReader?.invoke(capturedOwner, today)
+                ?: NutritionAdaptiveInputs.read(context as com.fitnessapp.summary.FitnessSummaryApp, capturedOwner, today)
+            requireOwner(capturedOwner)
+            val saved = database.withTransaction {
+                requireOwner(capturedOwner)
+                val profileRow = dao.record(capturedOwner, "profile", "default")
+                NutritionEditGuard.requireCurrent(capturedOwner, proposal.profileSnapshot, profileRow)
+                val profile = profileRow?.let(::localProfile) ?: NutritionProfile(localOwnerId = capturedOwner)
+                if (profile != proposal.profileSnapshot || profileRow?.conflictJson != null) throw adaptiveChanged()
+                val rows = dao.records(capturedOwner).filterNot { it.deleted }
+                val meals = rows.filter { it.kind == "meal" }.map { NutritionJson.meal(JSONObject(it.payloadJson), it.id) }
+                val days = rows.filter { it.kind == "day" }.map { NutritionJson.day(JSONObject(it.payloadJson)) }
+                val history = rows.filter { it.kind == "target_decision" }.map { NutritionAdaptiveJson.decision(JSONObject(it.payloadJson), it.id) }
+                if (rows.any { it.kind in setOf("meal", "day", "target_decision") && it.conflictJson != null }) throw adaptiveChanged()
+                val current = NutritionAdaptive.evaluate(profile, NutritionAnalytics.days(meals, days), fitness, history, today, true)
+                val checked = current.proposal ?: throw NutritionFailure("adaptation_unavailable", current.reasons.joinToString("\n").ifBlank { "Новый шаг не требуется." })
+                if (current.fingerprint != confirmedFingerprint || checked.decision != proposal.decision) throw adaptiveChanged()
+                if (dao.record(capturedOwner, "target_decision", checked.decision.id) != null) throw adaptiveChanged()
+                val updated = NutritionValidation.profile(profile.copy(energyAdjustmentKcal = checked.decision.nextAdjustmentKcal))
+                val audit = checked.decision.copy(createdAtMillis = System.currentTimeMillis())
+                requireOwner(capturedOwner)
+                putPayload(capturedOwner, "profile", "default", NutritionJson.profile(updated))
+                putPayload(capturedOwner, "target_decision", audit.id, NutritionAdaptiveJson.decision(audit))
+                requireOwner(capturedOwner)
+                audit
+            }
+            onChange()
+            saved
+        }
+
+    private fun adaptiveChanged() = NutritionFailure("review_changed",
+        "Данные или настройки изменились после просмотра. Предложение не применено; проверьте новое основание и подтвердите его заново.")
 
     suspend fun importPhoto(uri: Uri): NutritionPhoto {
         val capturedOwner = owner.value
@@ -504,6 +560,8 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
         .copy(localVersion = row.editGeneration, localOwnerId = row.ownerId)
     private fun localRecipe(row: NutritionRecord): NutritionRecipe = NutritionJson.recipe(JSONObject(row.payloadJson), row.id)
         .copy(localVersion = row.editGeneration, localOwnerId = row.ownerId)
+    private fun localProfile(row: NutritionRecord): NutritionProfile = NutritionJson.profile(JSONObject(row.payloadJson))
+        .copy(localVersion = row.editGeneration, localOwnerId = row.ownerId)
     private suspend fun invalidateCompleteDay(owner: String, date: String) {
         val day = dao.record(owner, "day", date)?.takeUnless { it.deleted } ?: return
         if (NutritionJson.day(JSONObject(day.payloadJson)).complete) {
@@ -517,6 +575,7 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
             "day" -> { require(id == payload.getString("date")); LocalDate.parse(id) }
             "recipe" -> NutritionJson.recipe(payload, id)
             "profile" -> { require(id == "default"); NutritionJson.profile(payload) }
+            "target_decision" -> NutritionAdaptiveJson.decision(payload, id)
             else -> error("Неизвестный тип записи")
         }
     }

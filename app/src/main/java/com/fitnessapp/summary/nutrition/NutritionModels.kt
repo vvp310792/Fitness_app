@@ -92,7 +92,11 @@ data class NutritionProfile(
     val referenceProfile: String = "none",
     val goal: String = "maintain",
     val energyAdjustmentKcal: Double = 0.0,
-    val nutrientTargets: Map<String, Double> = emptyMap()
+    val nutrientTargets: Map<String, Double> = emptyMap(),
+    val adaptivePolicy: NutritionAdaptivePolicy? = null,
+    /** Runtime owner/version token; never serialized. */
+    val localVersion: Long = 0,
+    val localOwnerId: String? = null
 )
 
 data class FoodReference(
@@ -181,6 +185,7 @@ object NutritionValidation {
         profile.nutrientTargets.forEach { (id, value) ->
             require(id.matches(Regex("[a-zA-Z0-9_:-]{1,100}")) && value.isFinite() && value > 0 && value <= 1e10)
         }
+        profile.adaptivePolicy?.let { NutritionAdaptiveValidation.policy(it, profile.goal, profile.energyAdjustmentKcal) }
         return profile
     }
 

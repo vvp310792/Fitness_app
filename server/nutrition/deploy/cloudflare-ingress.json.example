@@ -1,0 +1,14 @@
+{
+  "config": {
+    "ingress": [
+      {
+        "hostname": "NUTRITION_HOSTNAME",
+        "service": "http://127.0.0.1:8174",
+        "originRequest": {}
+      },
+      {
+        "service": "http_status:404"
+      }
+    ]
+  }
+}

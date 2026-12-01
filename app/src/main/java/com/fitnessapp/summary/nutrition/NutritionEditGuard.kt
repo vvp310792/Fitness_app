@@ -10,6 +10,10 @@ internal object NutritionEditGuard {
         requireCurrent(owner, "recipe", recipe.id, recipe.localVersion, recipe.localOwnerId, current)
     }
 
+    fun requireCurrent(owner: String, profile: NutritionProfile, current: NutritionRecord?) {
+        requireCurrent(owner, "profile", "default", profile.localVersion, profile.localOwnerId, current)
+    }
+
     private fun requireCurrent(owner: String, kind: String, id: String, version: Long, localOwner: String?, current: NutritionRecord?) {
         if ((localOwner != null && localOwner != owner) || (current != null && current.ownerId != owner)) {
             throw NutritionFailure("owner_changed", "Аккаунт изменился. Откройте запись в исходном аккаунте.")
