@@ -148,6 +148,7 @@ fun WeekScreen(app:FitnessSummaryApp,onOpenDay:(LocalDate)->Unit={},onSettings:(
                 onPick={selectedWeekStart=weekStart(it)},onCurrent={selectedWeekStart=thisWeekStart},
                 atCurrent=selectedWeekStart==thisWeekStart)
         }
+        if (selectedWeekStart == thisWeekStart) item { TrainingPlanCard(app) }
         if(reads.any{!it.loaded || it.failed})item { ReadStatus(reads,{retry++},onSettings) }
 
         if (week.isEmpty && garminWeek.isEmpty && period.episodes.isEmpty() && healthRows.none { it.floors!=null && it.summary.dateEpochDay in weekFromEpoch..weekToEpoch }) {
