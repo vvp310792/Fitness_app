@@ -17,10 +17,27 @@ Amounts are for the item's `basisQuantity` in `basisUnit`. Null/missing is unkno
 `Meal`: `date: String` (ISO local calendar date), `time: String` (HH:mm), `title: String`, `text: String`, `status: String` (`draft`, `confirmed`), `items: List<MealItem>`, `photos: List<PhotoReference>`. Unknown quantities can remain in recognition candidates, but must be positive finite to confirm. A confirmed meal must have at least one item. Persist the snapshot; later catalog updates never silently recalculate history.
 
 `Day`: `date`, `complete: Boolean`. Key=id=date.
-`Recipe`: `name`, `items: List<MealItem>`, `notes`. Recipe values are editable snapshots copied to a meal; repeated use does not rewrite old meals.
+`Recipe`: `name`, `items: List<MealItem>`, `notes`, plus the optional processing/template fields described below. Recipe values are editable snapshots copied to a meal; repeated use does not rewrite old meals.
 `Profile`: key=id=default. Optional nullable manual `energyKcal`, `proteinG`, `fatG`, `carbohydrateG`, `fiberG`; `referenceProfile` (`none`, `adult_male`, `adult_female`), `nutrientTargets` object id -> numeric; `goal` (`maintain`, `lose`, `gain`), `energyAdjustmentKcal` numeric (default 0). Reference age band must be displayed; start referenceProfile=none until selected. Local display preferences need not sync.
 
 Carbohydrate semantics: `carbohydrate_g` is total/by-difference (USDA 1005); OFF net carbohydrates use `available_carbohydrate_g`. Display which definition is present and never silently sum or interchange them.
+
+## Recipe
+
+The existing `{name, items, notes}` JSON remains valid. A recipe has 1–100 ingredients with unique item UUIDs and positive finite quantities. These additional fields are optional:
+
+| Field | Contract |
+| --- | --- |
+| `yieldGrams` | Nullable finite number, `0 < value <= 100000`; omitted means unknown. This is the known total cooked yield in grams. |
+| `edibleFractions` | Object mapping existing ingredient `itemId` to a finite fraction `0 < factor <= 1`; at most 100 entries, default empty object. |
+| `retentionFactors` | List of at most 600 `{itemId, nutrientId, factor, source}` records; default empty list. Each finite `factor` is in `[0, 1]`; `source` must be a nonblank string of at most 500 characters. |
+| `isTemplate` | Strict Boolean, default `false`. |
+
+Without a known `yieldGrams` (omitted or `null`), both processing collections must be empty. With a known yield, every ingredient must have `sourceType=food`; the ingredient quantities remain positive. Every edible-fraction key must reference an ingredient in this recipe. Each retention record must reference a nutrient present on its specified ingredient, and each `(itemId, nutrientId)` pair must be unique. The same nutrient ID may have separate factors on different ingredients. A referenced nutrient may have an unknown (`null`) amount; specifying a factor, including zero, does not turn it into a known measurement.
+
+Ingredient `quantity`, `basisQuantity`, `basisUnit` (`g`, `ml`, `unit`) and nutrient snapshots retain their original meaning. The server does not convert milliliters or units to grams, calculate a cooked portion, or replace source observations. Cooked-portion calculation belongs to the Android helper using the explicitly supplied yield and processing factors.
+
+Recipe validation must preserve the original mutation `payload` without inserting omitted default fields, normalizing its numbers, or trimming provenance text. Exact retry identity therefore remains stable for legacy clients, and explicitly adding a default field is still a changed request under the same mutation ID. Empty tombstones remain empty; retained recipe snapshots are validated by the same rules. Extra fields remain forbidden at recipe and retention-record levels. Ownership continues to come from the verified Firebase token, never a recipe/body field.
 
 ## Endpoints
 

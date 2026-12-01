@@ -24,6 +24,73 @@ import java.time.LocalDate
 @RunWith(AndroidJUnit4::class)
 class NutritionFlowTest {
     @get:Rule val compose = createEmptyComposeRule()
+    @Test fun measuredRecipeUsesEdibleFractionRetentionAndCookedPortion() {
+        val app = ApplicationProvider.getApplicationContext<FitnessSummaryApp>()
+        val repo = app.nutritionRepository
+        check(repo.owner.value == NutritionRepository.LOCAL_OWNER) { "This test requires an unsigned-in emulator" }
+        runBlocking { repo.setServerUrl("") }
+        val title = "TEST_ONLY_RECIPE_FLOW"
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { activity ->
+                compose.onNode(hasText("Еда") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick()
+                compose.onNodeWithText("Мои блюда").performScrollTo().performClick()
+                compose.onNodeWithTag("nutrition-list").performScrollToNode(hasText("Создать рецепт"))
+                compose.onNodeWithText("Создать рецепт").performClick()
+                compose.onNodeWithText("Название рецепта").performTextReplacement(title)
+                activity.recreate()
+                compose.waitForIdle()
+                compose.onNodeWithText("Измеренный выход готового блюда, г").performTextReplacement("400")
+                compose.onNodeWithTag("nutrition-recipe-editor").performScrollToNode(hasText("Ввести состав"))
+                compose.onNodeWithText("Ввести состав").performClick()
+                compose.onNodeWithText("Название продукта или БАД").performTextReplacement("TEST_ONLY_RECIPE_INGREDIENT")
+                compose.onNodeWithText("Количество на весь рецепт").performTextReplacement("1000")
+                compose.onNodeWithText("На указанную основу, ккал").performScrollTo().performTextReplacement("100")
+                compose.onNodeWithText("Применить значение").performScrollTo().performClick()
+                compose.onNodeWithText("Сохранить продукт").performScrollTo().performClick()
+                compose.onNodeWithTag("nutrition-recipe-editor").performScrollToNode(hasText("В блюдо вошло:", substring = true))
+                compose.onNodeWithText("В блюдо вошло:", substring = true).performClick()
+                compose.onNodeWithText("Съедобная доля, %").performTextReplacement("80")
+                compose.onNodeWithText("Применить").performClick()
+                compose.onNodeWithTag("nutrition-recipe-editor").performScrollToNode(hasText("Сохранность нутриентов"))
+                compose.onNodeWithText("Сохранность нутриентов").performClick()
+                compose.onNodeWithText("Сохранилось, %").performTextReplacement("50")
+                compose.onNodeWithTag("nutrition-retention-dialog").performScrollToNode(hasText("Источник коэффициента и способ готовки"))
+                compose.onNodeWithText("Источник коэффициента и способ готовки").performTextReplacement("TEST_ONLY arithmetic fixture")
+                compose.onNodeWithText("Применить").performClick()
+                compose.onNodeWithTag("nutrition-recipe-editor").performScrollToNode(hasText("Сохранить рецепт"))
+                compose.onNodeWithText("Сохранить рецепт").performClick()
+                compose.waitUntil(15000) { runBlocking { repo.observeRecipes().first().any { it.name == title } } }
+                val recipe = runBlocking { repo.observeRecipes().first().single { it.name == title } }
+                assertTrue(recipe.isTemplate)
+                assertEquals(400.0, recipe.yieldGrams!!, 0.0)
+                val tag = "nutrition-recipe:" + recipe.id
+                compose.onNodeWithTag("nutrition-list").performScrollToNode(hasTestTag(tag))
+                compose.onNode(hasText("Записать порцию") and hasAnyAncestor(hasTestTag(tag))).performClick()
+                compose.onNodeWithText("Съедено готового блюда, г").performTextReplacement("200")
+                compose.onNodeWithText("Создать черновик порции").performClick()
+                compose.waitUntil(15000) { runBlocking { repo.observeMeals().first().any { it.title == title } } }
+                val draft = runBlocking { repo.observeMeals().first().single { it.title == title } }
+                assertEquals("draft", draft.status)
+                assertEquals(400.0, draft.items.single().quantity, 0.0)
+                assertEquals(200.0, NutritionAnalytics.totals(draft.items).first { it.id == "energy_kcal" }.amount!!, 0.0)
+                assertTrue(draft.items.single().nutrients.all { it.estimated })
+                compose.onNodeWithTag("nutrition-meal-editor").performScrollToNode(hasText("Подтвердить состав и сохранить"))
+                screenshot("measured_recipe_portion")
+                compose.onNodeWithText("Подтвердить состав и сохранить").performClick()
+                compose.waitUntil(15000) { runBlocking { repo.getMeal(draft.id)?.status == "confirmed" } }
+                val stillTemplate = runBlocking { repo.observeRecipes().first().single { it.id == recipe.id } }
+                assertEquals(1000.0, stillTemplate.items.single().quantity, 0.0)
+                assertEquals(400.0, stillTemplate.yieldGrams!!, 0.0)
+                assertEquals(1, runBlocking { repo.observeRecipes().first().count { it.name == title } })
+            }
+        } finally {
+            runBlocking {
+                repo.observeMeals().first().filter { it.title == title }.forEach { repo.deleteMeal(it.id) }
+                repo.observeRecipes().first().filter { it.name == title }.forEach { repo.deleteRecipe(it.id) }
+            }
+        }
+    }
+
     @Test fun manualFoodSurvivesRotationAndQuickCorrection() {
         val app = ApplicationProvider.getApplicationContext<FitnessSummaryApp>()
         val repo = app.nutritionRepository

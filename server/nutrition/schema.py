@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import math
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -127,16 +127,50 @@ class Day(Model):
     _iso_date = field_validator("date")(Meal.iso_date.__func__)
 
 
+class RecipeRetentionFactor(Model):
+    itemId: str = Field(min_length=1, max_length=100)
+    nutrientId: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9_:-]+$")
+    factor: float = Field(ge=0, le=1)
+    source: str = Field(min_length=1, max_length=500)
+
+    @field_validator("source")
+    @classmethod
+    def nonblank_source(cls, value):
+        if not value.strip():
+            raise ValueError("retention factor requires a nonblank source")
+        return value
+
+
 class Recipe(Model):
     name: str = Field(min_length=1, max_length=500)
     items: list[MealItem] = Field(min_length=1, max_length=100)
     notes: str = Field(default="", max_length=8000)
-
+    yieldGrams: float | None = Field(default=None, gt=0, le=100000)
+    edibleFractions: dict[str, Annotated[float, Field(gt=0, le=1)]] = Field(default_factory=dict, max_length=100)
+    retentionFactors: list[RecipeRetentionFactor] = Field(default_factory=list, max_length=600)
+    isTemplate: bool = False
 
     @model_validator(mode="after")
     def valid_recipe(self):
-        if any(item.quantity <= 0 for item in self.items) or len({i.id for i in self.items}) != len(self.items):
+        items = {item.id: item for item in self.items}
+        if any(item.quantity <= 0 for item in self.items) or len(items) != len(self.items):
             raise ValueError("recipe requires unique items with positive quantities")
+        if self.yieldGrams is None:
+            if self.edibleFractions or self.retentionFactors:
+                raise ValueError("recipe processing factors require a known yield")
+        elif any(item.sourceType != "food" for item in self.items):
+            raise ValueError("recipes with a known yield require food ingredients")
+        if any(item_id not in items for item_id in self.edibleFractions):
+            raise ValueError("edible fraction references an unknown ingredient")
+        nutrients = {item.id: {nutrient.id for nutrient in item.nutrients} for item in self.items}
+        seen = set()
+        for retention in self.retentionFactors:
+            if retention.itemId not in items or retention.nutrientId not in nutrients[retention.itemId]:
+                raise ValueError("retention factor references an unknown ingredient nutrient")
+            pair = (retention.itemId, retention.nutrientId)
+            if pair in seen:
+                raise ValueError("duplicate ingredient nutrient retention factor")
+            seen.add(pair)
         return self
 
 

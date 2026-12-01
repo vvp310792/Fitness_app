@@ -67,10 +67,27 @@ object NutritionJson {
 
     fun recipe(v: NutritionRecipe): JSONObject = JSONObject().apply {
         put("name", v.name); put("items", array(v.items.map(::item))); put("notes", v.notes)
+        v.yieldGrams?.let { put("yieldGrams", it) }
+        if (v.edibleFractions.isNotEmpty()) put("edibleFractions", JSONObject(v.edibleFractions))
+        if (v.retentionFactors.isNotEmpty()) put("retentionFactors", array(v.retentionFactors.map(::retention)))
+        if (v.isTemplate) put("isTemplate", true)
     }
     fun recipe(j: JSONObject, id: String): NutritionRecipe = NutritionRecipe(
-        id, j.getString("name"), objects(j.getJSONArray("items")).map(::item), string(j, "notes")
+        id, j.getString("name"), objects(j.getJSONArray("items")).map(::item), string(j, "notes"),
+        yieldGrams = numberOrNull(j, "yieldGrams"),
+        edibleFractions = if (j.has("edibleFractions")) j.getJSONObject("edibleFractions").let { values ->
+            values.keys().asSequence().associateWith { requiredNumber(values, it) }
+        } else emptyMap(),
+        retentionFactors = if (j.has("retentionFactors")) objects(j.getJSONArray("retentionFactors")).map(::retention) else emptyList(),
+        isTemplate = if (j.has("isTemplate")) {
+            j.get("isTemplate") as? Boolean ?: throw IllegalArgumentException("isTemplate должен быть логическим значением")
+        } else false
     ).also { NutritionValidation.recipe(it) }
+
+    fun retention(v: NutritionRetention): JSONObject = JSONObject().put("itemId", v.itemId)
+        .put("nutrientId", v.nutrientId).put("factor", v.factor).put("source", v.source)
+    fun retention(j: JSONObject): NutritionRetention = NutritionRetention(j.getString("itemId"), j.getString("nutrientId"),
+        requiredNumber(j, "factor"), j.getString("source"))
 
     fun profile(v: NutritionProfile): JSONObject = JSONObject().apply {
         put("energyKcal", v.energyKcal ?: JSONObject.NULL); put("proteinG", v.proteinG ?: JSONObject.NULL)

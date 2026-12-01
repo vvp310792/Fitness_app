@@ -62,11 +62,25 @@ data class NutritionMeal(
 
 data class NutritionDay(val date: String, val complete: Boolean = false)
 
+data class NutritionRetention(
+    val itemId: String,
+    val nutrientId: String,
+    val factor: Double,
+    val source: String
+)
+
 data class NutritionRecipe(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val items: List<NutritionItem>,
-    val notes: String = ""
+    val notes: String = "",
+    val yieldGrams: Double? = null,
+    val edibleFractions: Map<String, Double> = emptyMap(),
+    val retentionFactors: List<NutritionRetention> = emptyList(),
+    val isTemplate: Boolean = false,
+    /** Owner-bound editor token, never serialized into the recipe snapshot. */
+    val localVersion: Long = 0,
+    val localOwnerId: String? = null
 ) { val title: String get() = name }
 
 data class NutritionProfile(
@@ -176,6 +190,31 @@ object NutritionValidation {
         require(recipe.notes.length <= 8000 && recipe.items.size in 1..100)
         require(recipe.items.map { it.id }.distinct().size == recipe.items.size)
         recipe.items.forEach { item(it) }
+        if (recipe.yieldGrams == null) {
+            require(recipe.edibleFractions.isEmpty() && recipe.retentionFactors.isEmpty()) {
+                "Сначала укажите измеренный выход готового блюда в граммах"
+            }
+        } else {
+            require(recipe.yieldGrams.isFinite() && recipe.yieldGrams > 0 && recipe.yieldGrams <= 100000) {
+                "Укажите измеренный выход готового блюда больше 0 и не больше 100000 г"
+            }
+            require(recipe.items.all { it.sourceType == "food" }) { "БАД нельзя включать в расчёт приготовленного рецепта" }
+        }
+        val ingredients = recipe.items.associateBy { it.id }
+        recipe.edibleFractions.forEach { (id, fraction) ->
+            require(id in ingredients) { "Съедобная доля ссылается на отсутствующий ингредиент" }
+            require(fraction.isFinite() && fraction > 0 && fraction <= 1) { "Съедобная доля должна быть больше 0 и не больше 1" }
+        }
+        require(recipe.retentionFactors.map { it.itemId to it.nutrientId }.distinct().size == recipe.retentionFactors.size) {
+            "Коэффициент сохранности одного нутриента указан дважды"
+        }
+        require(recipe.retentionFactors.size <= 600) { "В одном рецепте допускается не больше 600 коэффициентов сохранности" }
+        recipe.retentionFactors.forEach { retention ->
+            val ingredient = requireNotNull(ingredients[retention.itemId]) { "Коэффициент сохранности ссылается на отсутствующий ингредиент" }
+            require(ingredient.nutrients.any { it.id == retention.nutrientId }) { "Нутриент для коэффициента сохранности отсутствует в ингредиенте" }
+            require(retention.factor.isFinite() && retention.factor in 0.0..1.0) { "Коэффициент сохранности должен быть от 0 до 1" }
+            require(retention.source.isNotBlank() && retention.source.length <= 500) { "Укажите источник коэффициента сохранности, не больше 500 символов" }
+        }
         return recipe
     }
 }

@@ -30,6 +30,8 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
+import org.json.JSONObject
 
 @Composable
 fun NutritionScreen(app: FitnessSummaryApp) {
@@ -46,6 +48,12 @@ private fun OwnerNutritionScreen(app: FitnessSummaryApp, owner: String) {
     var selectedDate by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(today) }
     var section by rememberSaveable { mutableStateOf("Дневник") }
     var editorId by rememberSaveable { mutableStateOf<String?>(null) }
+    var recipeEditorId by rememberSaveable { mutableStateOf<String?>(null) }
+    var recipeSeed by rememberSaveable { mutableStateOf<String?>(null) }
+    var recipeSeedVersion by rememberSaveable { mutableLongStateOf(0) }
+    var recipePortionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var recipePortionSeed by rememberSaveable { mutableStateOf<String?>(null) }
+    var recipePortionVersion by rememberSaveable { mutableLongStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var creating by remember { mutableStateOf(false) }
@@ -53,7 +61,7 @@ private fun OwnerNutritionScreen(app: FitnessSummaryApp, owner: String) {
     val scope = rememberCoroutineScope()
     fun run(action: suspend () -> Unit) { scope.launch {
         try { action() } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { snack.showSnackbar(e.message ?: "Не удалось выполнить действие. Запись сохранена локально.") }
+        catch (e: Exception) { snack.showSnackbar(e.message ?: "Не удалось выполнить действие. Проверьте запись и повторите попытку.") }
     } }
     val mealsRead = readScreen(remember(repo) { repo.observeMeals() }, retry)
     val daysRead = readScreen(remember(repo) { repo.observeDays() }, retry)
@@ -206,13 +214,28 @@ private fun OwnerNutritionScreen(app: FitnessSummaryApp, owner: String) {
                 }
                 "Мои блюда" -> {
                     item { Text("Подтверждённые блюда и ваши исправления запоминаются. Повтор создаёт новый черновик на выбранную дату.", style = MaterialTheme.typography.bodyMedium) }
+                    item { OutlinedButton(onClick = { recipeSeed = null; recipeSeedVersion = 0; recipeEditorId = "new:" + UUID.randomUUID() }) {
+                        Text("Создать рецепт")
+                    } }
                     if (recipes.isEmpty() && recipesRead.loaded) item { Text("Сохранённых блюд пока нет. Подтвердите первую запись в дневнике.") }
                     items(recipes, key = { it.id }) { recipe ->
-                        NutritionCard {
+                        NutritionCard(Modifier.testTag("nutrition-recipe:${recipe.id}")) {
                             Text(recipe.name, style = MaterialTheme.typography.titleMedium)
                             Text(recipe.items.joinToString(" · ") { "${it.name} ${nf(it.quantity)} ${nu(it.basisUnit)}" }, style = MaterialTheme.typography.bodySmall)
+                            recipe.yieldGrams?.let { Text("Готовый выход: ${nf(it)} г · порция по измеренной массе", style = MaterialTheme.typography.bodySmall) }
                             Row {
-                                TextButton(onClick = { run { editorId = repo.saveMeal(repo.mealFromRecipe(recipe.id, date)).id } }) { Text("Повторить и исправить") }
+                                TextButton(onClick = {
+                                    if (recipe.yieldGrams != null) {
+                                        recipePortionSeed = NutritionJson.recipe(recipe).toString()
+                                        recipePortionVersion = recipe.localVersion
+                                        recipePortionId = recipe.id
+                                    } else run { editorId = repo.saveMeal(repo.mealFromRecipe(recipe, date)).id }
+                                }) { Text(if (recipe.yieldGrams != null) "Записать порцию" else "Повторить и исправить") }
+                                TextButton(onClick = {
+                                    recipeSeed = NutritionJson.recipe(recipe).toString(); recipeSeedVersion = recipe.localVersion; recipeEditorId = recipe.id
+                                }) { Text("Рецепт и выход") }
+                            }
+                            Row {
                                 ConfirmAction("Удалить", "Удалить сохранённое блюдо?", "Записи в дневнике сохранятся.") { run { repo.deleteRecipe(recipe.id) } }
                             }
                         }
@@ -228,12 +251,32 @@ private fun OwnerNutritionScreen(app: FitnessSummaryApp, owner: String) {
             if (repo.getMeal(id) == null) editorId = null
         }
     }
+    recipeEditorId?.let { id ->
+        val live = recipes.firstOrNull { it.id == id }
+        LaunchedEffect(live?.localVersion) {
+            if (live != null) { recipeSeed = NutritionJson.recipe(live).toString(); recipeSeedVersion = live.localVersion }
+        }
+        val initialRecipe = if (id.startsWith("new:")) NutritionRecipe(id = id.removePrefix("new:"), name = "", items = emptyList(), localOwnerId = owner)
+            else live ?: recipeSeed?.let { NutritionJson.recipe(JSONObject(it), id).copy(localVersion = recipeSeedVersion, localOwnerId = owner) }
+        if (initialRecipe != null) NutritionRecipeEditor(app, owner, initialRecipe, onClose = { recipeEditorId = null; recipeSeed = null })
+    }
+    recipePortionId?.let { id ->
+        recipePortionSeed?.let { encoded ->
+            val recipe = remember(encoded, recipePortionVersion, owner) {
+                NutritionJson.recipe(JSONObject(encoded), id).copy(localVersion = recipePortionVersion, localOwnerId = owner)
+            }
+            RecipePortionDialog(recipe, onClose = { recipePortionId = null; recipePortionSeed = null }, onSave = { grams ->
+                editorId = repo.saveMeal(repo.mealFromRecipe(recipe, date, grams)).id
+                recipePortionId = null; recipePortionSeed = null
+            })
+        }
+    }
     if (settings) NutritionSettings(app, owner, profile, targets, onClose = { settings = false })
 }
 
 @Composable
-internal fun NutritionCard(content: @Composable ColumnScope.() -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
+internal fun NutritionCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    OutlinedCard(modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }

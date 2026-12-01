@@ -74,6 +74,9 @@ interface NutritionDao {
     @Query("SELECT * FROM nutrition_records WHERE ownerId = :owner ORDER BY day DESC, id")
     suspend fun records(owner: String): List<NutritionRecord>
 
+    @Query("SELECT * FROM nutrition_records WHERE ownerId = :owner AND kind = 'recipe' ORDER BY id")
+    suspend fun recipes(owner: String): List<NutritionRecord>
+
     @Query("SELECT * FROM nutrition_records WHERE ownerId = :owner AND kind = :kind AND id = :id")
     suspend fun record(owner: String, kind: String, id: String): NutritionRecord?
 

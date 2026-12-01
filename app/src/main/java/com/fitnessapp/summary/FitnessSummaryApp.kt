@@ -35,6 +35,7 @@ import com.fitnessapp.summary.nutrition.NutritionRepository
 import com.fitnessapp.summary.nutrition.NutritionSyncCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -150,7 +151,24 @@ class FitnessSummaryApp : Application() {
     /** Google Takeout archive - the days around the Strava sessions, for the years before the watch. */
     val fitImport: FitImportManager by lazy { FitImportManager(this, database) }
 
+    // Недельный план — намерение, а не факт: вне Room, зеркала и метрик архива. См. plan/.
+    val trainingPlan: com.fitnessapp.summary.plan.TrainingPlanRepository by lazy {
+        val cache = com.fitnessapp.summary.plan.PlanCacheStore(com.fitnessapp.summary.plan.SharedPrefsPlanKeyValue(this))
+        val legacy = getSharedPreferences("weekly_training_plan", MODE_PRIVATE)
+        // Старую запись убираем только после переноса: нечитаемая или не перенесённая
+        // остаётся на месте, чтобы ничего не потерять молча.
+        if (runCatching { cache.migrateLegacy(legacy.getString("current", null)) }.getOrDefault(false)) {
+            legacy.edit().remove("current").commit()
+        }
+        com.fitnessapp.summary.plan.TrainingPlanRepository(
+            cache = cache,
+            remote = if (FirebaseSetup.isConfigured) com.fitnessapp.summary.plan.FirestorePlanRemote() else null,
+            currentUid = { if (FirebaseSetup.isConfigured) authManager.currentUser?.uid else null },
+        )
+    }
+
     private val appScope = CoroutineScope(Dispatchers.IO)
+    private val trainingPlanScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /**
      * Launches work that MUST finish on an application-scoped coroutine rather than a
@@ -188,6 +206,15 @@ class FitnessSummaryApp : Application() {
         if (!FirebaseSetup.isConfigured) {
             AppLog.i("FitnessSummaryApp", "Firebase не настроен (заглушка google-services.json) - облако выключено")
             return
+        }
+
+        // Plan state mutations and sync completions share the main dispatcher.
+        // The application owns the worker; navigating away cannot stop it.
+        trainingPlanScope.launch {
+            trainingPlan.runAutomaticSync()
+        }
+        trainingPlanScope.launch {
+            authManager.authStateFlow().collect { trainingPlan.refresh() }
         }
 
         // A separate listener is not blocked by legacy mirror/upload work.

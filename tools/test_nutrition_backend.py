@@ -74,6 +74,20 @@ class CatalogTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.catalog = public_catalog(Path(self.tmp.name) / "catalog.db")
 
+    def test_existing_catalog_reopens_while_source_writer_has_uncommitted_changes(self):
+        # Reproduce API restart during a long source import, with an actual
+        # SQLite writer. Readers must keep seeing the last committed catalogue.
+        with self.catalog.connect() as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("UPDATE source_editions SET status='building'")
+            try:
+                reopened = Catalog(self.catalog.path)
+                self.assertEqual(reopened.status()["sources"][0]["status"], "ready")
+                spinach = reopened.search("Spinach raw")["foods"][0]
+                self.assertEqual(spinach["sourceVersion"], "SR-public-subset")
+            finally:
+                writer.rollback()
+
     def test_real_usda_nutrients_units_and_known_zero(self):
         spinach = self.catalog.search("Spinach raw")["foods"][0]
         values = {n["id"]: n for n in spinach["nutrients"]}

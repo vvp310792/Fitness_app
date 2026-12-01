@@ -141,9 +141,16 @@ class Catalog:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
-            db.executescript(SCHEMA)
-            version = db.execute("SELECT value FROM catalog_meta WHERE key='schemaVersion'").fetchone()[0]
-            if version != "1":
+            # Reopening an existing catalogue must stay read-only. A complete
+            # source import holds a write transaction for minutes; even INSERT
+            # OR IGNORE during API startup would otherwise wait on that writer.
+            initialized = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalog_meta'"
+            ).fetchone()
+            if initialized is None:
+                db.executescript(SCHEMA)
+            version = db.execute("SELECT value FROM catalog_meta WHERE key='schemaVersion'").fetchone()
+            if version is None or version[0] != "1":
                 raise RuntimeError("unsupported catalog schema")
 
     @contextmanager

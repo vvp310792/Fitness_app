@@ -26,12 +26,12 @@ internal fun NutritionSettings(app: FitnessSummaryApp, owner: String, profile: N
                                targets: NutritionTargets, onClose: () -> Unit) {
     val repo = app.nutritionRepository
     var url by rememberSaveable { mutableStateOf(repo.serverUrl) }
-    var energy by rememberSaveable { mutableStateOf(profile.energyKcal?.let(::nf).orEmpty()) }
-    var protein by rememberSaveable { mutableStateOf(profile.proteinG?.let(::nf).orEmpty()) }
-    var fat by rememberSaveable { mutableStateOf(profile.fatG?.let(::nf).orEmpty()) }
-    var carbs by rememberSaveable { mutableStateOf(profile.carbohydrateG?.let(::nf).orEmpty()) }
-    var fiber by rememberSaveable { mutableStateOf(profile.fiberG?.let(::nf).orEmpty()) }
-    var adjustment by rememberSaveable { mutableStateOf(nf(profile.energyAdjustmentKcal)) }
+    var energy by rememberSaveable { mutableStateOf(profile.energyKcal?.let(::inputNumber).orEmpty()) }
+    var protein by rememberSaveable { mutableStateOf(profile.proteinG?.let(::inputNumber).orEmpty()) }
+    var fat by rememberSaveable { mutableStateOf(profile.fatG?.let(::inputNumber).orEmpty()) }
+    var carbs by rememberSaveable { mutableStateOf(profile.carbohydrateG?.let(::inputNumber).orEmpty()) }
+    var fiber by rememberSaveable { mutableStateOf(profile.fiberG?.let(::inputNumber).orEmpty()) }
+    var adjustment by rememberSaveable { mutableStateOf(inputNumber(profile.energyAdjustmentKcal)) }
     var reference by rememberSaveable { mutableStateOf(profile.referenceProfile) }
     var goal by rememberSaveable { mutableStateOf(profile.goal) }
     var custom by rememberSaveable { mutableStateOf(JSONObject(profile.nutrientTargets).toString()) }
@@ -103,7 +103,7 @@ internal fun NutritionSettings(app: FitnessSummaryApp, owner: String, profile: N
                             TextButton(onClick = { uriHandler.openUri(NutritionReferences.DRI_URL) }) { Text("Источник справочных значений") }
                             Text("RDA — рекомендуемое потребление; AI — достаточный уровень; UL — верхний предел с указанной областью применения. Дневник не диагностирует дефицит. Отсутствие предупреждения не подтверждает безопасность дозы.", style = MaterialTheme.typography.bodySmall)
                             ChoiceField("Своя цель", customId, NutritionReferences.definitions.filter { it.id !in NutritionAnalytics.coreIds }.map { it.id to "${it.name}, ${nu(it.unit)}" }) {
-                                customId = it; customValue = JSONObject(custom).let { j -> if (j.has(it)) nf(j.getDouble(it)) else "" }
+                                customId = it; customValue = JSONObject(custom).let { j -> if (j.has(it)) inputNumber(j.getDouble(it)) else "" }
                             }
                             NumberField("Значение за день", customValue, { customValue = it }, "Пусто — удалить свою цель")
                             TextButton(onClick = {

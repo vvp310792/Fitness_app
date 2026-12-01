@@ -52,7 +52,7 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
     }
     fun observeRecipes(): Flow<List<NutritionRecipe>> = allRecords.map { rows ->
         rows.filter { it.kind == "recipe" && !it.deleted }.mapNotNull { row ->
-            runCatching { NutritionJson.recipe(JSONObject(row.payloadJson), row.id) }.getOrNull()
+            runCatching { localRecipe(row) }.getOrNull()
         }.sortedBy { it.name.lowercase() }
     }
     fun observeProfile(): Flow<NutritionProfile> = allRecords.map { rows ->
@@ -100,7 +100,18 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
                     ?: value.items.joinToString(", ") { it.name }.take(300)
                 val recipeId = UUID.nameUUIDFromBytes(("confirmed:" + name.trim().lowercase()).toByteArray()).toString()
                 val recipe = NutritionRecipe(recipeId, name, value.items, "Из подтверждённого дневника")
-                putPayload(capturedOwner, "recipe", recipe.id, NutritionJson.recipe(recipe))
+                val remembered = dao.record(capturedOwner, "recipe", recipeId)
+                val matchingTemplate = dao.recipes(capturedOwner).any { record ->
+                    runCatching {
+                        val savedRecipe = NutritionJson.recipe(JSONObject(record.payloadJson), record.id)
+                        savedRecipe.isTemplate && NutritionRecipes.normalizedName(savedRecipe.name) == NutritionRecipes.normalizedName(name)
+                    }.getOrDefault(false)
+                }
+                // A manual template (including its tombstone) and an unreadable future snapshot are never overwritten.
+                val mayRemember = remembered == null || runCatching {
+                    !NutritionJson.recipe(JSONObject(remembered.payloadJson), remembered.id).isTemplate
+                }.getOrDefault(false)
+                if (mayRemember && !matchingTemplate) putPayload(capturedOwner, "recipe", recipe.id, NutritionJson.recipe(recipe))
             }
             localMeal(updated)
         }
@@ -131,18 +142,47 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
         onChange()
     }
 
-    suspend fun saveRecipe(recipe: NutritionRecipe) = ownerIO { capturedOwner ->
-        NutritionValidation.recipe(recipe)
-        database.withTransaction { requireOwner(capturedOwner); putPayload(capturedOwner, "recipe", recipe.id, NutritionJson.recipe(recipe)) }
-        onChange()
+    suspend fun getRecipe(id: String): NutritionRecipe? = ownerIO { capturedOwner ->
+        dao.record(capturedOwner, "recipe", id)?.takeUnless { it.deleted }?.let { localRecipe(it) }
     }
 
-    suspend fun mealFromRecipe(recipeId: String, date: String = LocalDate.now().toString()): NutritionMeal = ownerIO { capturedOwner ->
-        val row = requireNotNull(dao.record(capturedOwner, "recipe", recipeId)?.takeUnless { it.deleted })
-        requireOwner(capturedOwner)
-        val recipe = NutritionJson.recipe(JSONObject(row.payloadJson), row.id)
-        NutritionMeal(date = date, title = recipe.name, items = recipe.items.map { it.copy(id = UUID.randomUUID().toString()) }, localOwnerId = capturedOwner)
+    suspend fun saveRecipe(recipe: NutritionRecipe): NutritionRecipe = ownerIO { capturedOwner ->
+        val value = NutritionValidation.recipe(recipe.copy(isTemplate = true))
+        val saved = database.withTransaction {
+            requireOwner(capturedOwner)
+            NutritionEditGuard.requireCurrent(capturedOwner, value, dao.record(capturedOwner, "recipe", value.id))
+            localRecipe(putPayload(capturedOwner, "recipe", value.id, NutritionJson.recipe(value)))
+        }
+        onChange()
+        saved
     }
+
+    /** Allocate only the persisted version that was shown, never a same-ID recipe from another owner. */
+    suspend fun mealFromRecipe(recipe: NutritionRecipe, date: String = LocalDate.now().toString(), cookedGrams: Double? = null): NutritionMeal =
+        ownerIO(recipe.localOwnerId ?: throw NutritionFailure("owner_changed", "Откройте сохранённый рецепт в исходном аккаунте.")) { capturedOwner ->
+            database.withTransaction {
+                requireOwner(capturedOwner)
+                val row = dao.record(capturedOwner, "recipe", recipe.id)
+                    ?: throw NutritionFailure("local_changed", "Рецепт больше недоступен. Откройте актуальный список рецептов.")
+                NutritionEditGuard.requireCurrent(capturedOwner, recipe, row)
+                if (localRecipe(row) != recipe) {
+                    throw NutritionFailure("local_changed", "Рецепт изменился. Откройте сохранённую версию перед расчётом порции.")
+                }
+                require(recipe.name.length <= 300) { "Сократите название рецепта до 300 символов перед добавлением в дневник" }
+                val items = if (recipe.yieldGrams != null) {
+                    NutritionRecipes.itemsForPortion(recipe, requireNotNull(cookedGrams) { "Укажите массу съеденной порции готового блюда" })
+                } else {
+                    require(cookedGrams == null) { "Без измеренного готового выхода порцию нельзя пересчитать в граммах" }
+                    recipe.items
+                }
+                val text = if (recipe.yieldGrams != null) {
+                    NutritionRecipes.portionText(requireNotNull(cookedGrams), recipe.yieldGrams) +
+                        recipe.notes.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+                } else ""
+                NutritionMeal(date = date, title = recipe.name, text = text,
+                    items = items.map { it.copy(id = UUID.randomUUID().toString()) }, localOwnerId = capturedOwner)
+            }
+        }
 
     suspend fun saveProfile(profile: NutritionProfile) = ownerIO { capturedOwner ->
         NutritionValidation.profile(profile)
@@ -191,7 +231,7 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
             dao.mealJobs(capturedOwner, mealId).filter { it.status in setOf("queued", "running", "review") }.forEach { dao.putJob(it.copy(status = "cancelled")) }
             val updated = putPayload(capturedOwner, "meal", mealId, NutritionJson.meal(meal.copy(recognitionState = "queued", recognitionMessage = "В очереди на распознавание")))
             invalidateCompleteDay(capturedOwner, meal.date)
-            val recipes = dao.records(capturedOwner).filter { it.kind == "recipe" && !it.deleted }.mapNotNull {
+            val recipes = dao.recipes(capturedOwner).filterNot { it.deleted }.mapNotNull {
                 runCatching { NutritionJson.recipe(JSONObject(it.payloadJson), it.id) }.getOrNull()
             }
             val input = JSONObject().put("text", meal.text).put("photos", NutritionJson.array(meal.photos.map(NutritionJson::photo)))
@@ -414,7 +454,7 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
         val meal = NutritionJson.meal(JSONObject(current.payloadJson), current.id)
         val candidates = NutritionJson.objects(response.getJSONArray("items")).map(NutritionJson::item)
         val title = response.optString("title", meal.title)
-        val recipes = dao.records(current.ownerId).filter { it.kind == "recipe" && !it.deleted }.mapNotNull {
+        val recipes = dao.recipes(current.ownerId).filterNot { it.deleted }.mapNotNull {
             runCatching { NutritionJson.recipe(JSONObject(it.payloadJson), it.id) }.getOrNull()
         }
         val remembered = NutritionRecognitionHints.matching(title + " " + candidates.joinToString(" ") { it.name }, recipes).firstOrNull()
@@ -461,6 +501,8 @@ class NutritionRepository(context: Context, private val database: NutritionDatab
         return row
     }
     private fun localMeal(row: NutritionRecord): NutritionMeal = NutritionJson.meal(JSONObject(row.payloadJson), row.id)
+        .copy(localVersion = row.editGeneration, localOwnerId = row.ownerId)
+    private fun localRecipe(row: NutritionRecord): NutritionRecipe = NutritionJson.recipe(JSONObject(row.payloadJson), row.id)
         .copy(localVersion = row.editGeneration, localOwnerId = row.ownerId)
     private suspend fun invalidateCompleteDay(owner: String, date: String) {
         val day = dao.record(owner, "day", date)?.takeUnless { it.deleted } ?: return

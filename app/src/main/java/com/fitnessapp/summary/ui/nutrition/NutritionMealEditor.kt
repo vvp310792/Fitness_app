@@ -72,7 +72,8 @@ internal fun NutritionMealEditor(app: FitnessSummaryApp, owner: String, initial:
         catch (e: Exception) { error = e.message ?: "Действие не завершено. Ваши изменения остались в редакторе." }
         finally { busy = false }
     } }
-    LaunchedEffect(initial.localVersion, initial.recognitionState, initial.photos) { if (!dirty && !busy) accept(initial) }
+    val childOpen = itemEditor != null || portionId != null || search || supplementFromReferenceId != null || wholePortion || captureId != null
+    LaunchedEffect(initial.localVersion, initial.recognitionState, initial.photos) { if (!dirty && !busy && !childOpen) accept(initial) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isNotEmpty()) perform {
@@ -262,7 +263,7 @@ private fun WholePortionDialog(onClose: () -> Unit, onSave: (Double) -> Unit) {
 
 @Composable
 private fun PortionDialog(item: NutritionItem, onClose: () -> Unit, onSave: (Double, Boolean) -> Unit) {
-    var quantity by rememberSaveable(item.id) { mutableStateOf(nf(item.quantity)) }
+    var quantity by rememberSaveable(item.id) { mutableStateOf(inputNumber(item.quantity)) }
     var estimated by rememberSaveable(item.id) { mutableStateOf(item.estimated) }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(onDismissRequest = onClose, title = { Text(item.name) }, text = { Column {
@@ -276,7 +277,7 @@ private fun PortionDialog(item: NutritionItem, onClose: () -> Unit, onSave: (Dou
 }
 
 @Composable
-private fun FoodSearchDialog(repo: NutritionRepository, onClose: () -> Unit, onSelect: (FoodReference) -> Unit, contextHint: String? = null) {
+internal fun FoodSearchDialog(repo: NutritionRepository, onClose: () -> Unit, onSelect: (FoodReference) -> Unit, contextHint: String? = null) {
     var query by rememberSaveable { mutableStateOf("") }
     var foods by remember { mutableStateOf<List<FoodReference>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
@@ -311,10 +312,10 @@ private fun FoodSearchDialog(repo: NutritionRepository, onClose: () -> Unit, onS
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NutritionItemEditor(initial: NutritionItem, onClose: () -> Unit, onSave: (NutritionItem) -> Unit) {
+internal fun NutritionItemEditor(initial: NutritionItem, onClose: () -> Unit, onSave: (NutritionItem) -> Unit, quantityLabel: String = "Съеденное количество") {
     var name by rememberSaveable(initial.id) { mutableStateOf(initial.name) }
-    var quantity by rememberSaveable(initial.id) { mutableStateOf(nf(initial.quantity)) }
-    var basis by rememberSaveable(initial.id) { mutableStateOf(nf(initial.basisQuantity)) }
+    var quantity by rememberSaveable(initial.id) { mutableStateOf(inputNumber(initial.quantity)) }
+    var basis by rememberSaveable(initial.id) { mutableStateOf(inputNumber(initial.basisQuantity)) }
     var unit by rememberSaveable(initial.id) { mutableStateOf(initial.basisUnit) }
     var kind by rememberSaveable(initial.id) { mutableStateOf(initial.sourceType) }
     var estimated by rememberSaveable(initial.id) { mutableStateOf(initial.estimated) }
@@ -334,18 +335,18 @@ private fun NutritionItemEditor(initial: NutritionItem, onClose: () -> Unit, onS
                 Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(name, { name = it.take(500) }, label = { Text("Название продукта или БАД") }, modifier = Modifier.fillMaxWidth())
-                    NumberField("Съеденное количество", quantity, { quantity = it })
+                    NumberField(quantityLabel, quantity, { quantity = it })
                     ChoiceField("Единица количества", unit, listOf("g" to "Граммы", "ml" to "Миллилитры", "unit" to "Штуки / порции")) { unit = it }
                     ChoiceField("Источник потребления", kind, listOf("food" to "Еда", "supplement" to "БАД")) { kind = it }
                     Row { Checkbox(estimated, { estimated = it }); Text("Порция или состав оценены") }
                     NumberField("Состав указан на количество", basis, { basis = it }, "Например, 100 г или 1 таблетка; единица та же, что выше")
                     Text("Все значения ниже относятся к этой основе. Изменяйте основу и единицу только по этикетке: приложение не угадывает плотность и массу таблетки.", style = MaterialTheme.typography.bodySmall)
                     if (initial.nutrients.isNotEmpty()) TextButton(onClick = { nutrientsJson = "[]" }) { Text("Очистить состав для ввода с другой основой") }
-                    OutlinedTextField(notes, { notes = it.take(4000) }, label = { Text("Примечание / текст этикетки") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    OutlinedTextField(notes, { notes = it.take(6000) }, label = { Text("Примечание / текст этикетки") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     Text("Значения из источника", style = MaterialTheme.typography.titleMedium)
                     if (nutrients.isEmpty()) Text("Состав пока неизвестен. Внесите значения с этикетки или выберите продукт из справочника.")
                     nutrients.forEach { n ->
-                        OutlinedCard(Modifier.fillMaxWidth().clickable { nutrientId = n.id; value = n.amount?.let(::nf).orEmpty() }) {
+                        OutlinedCard(Modifier.fillMaxWidth().clickable { nutrientId = n.id; value = n.amount?.let(::inputNumber).orEmpty() }) {
                             Column(Modifier.padding(10.dp)) {
                                 Text("${NutritionReferences.find(n.id)?.name ?: n.name}: ${n.amount?.let(::nf) ?: "нет данных"} ${nu(n.unit)}")
                                 Text("${n.source.ifBlank { "Источник не указан" }} ${n.sourceVersion}" + if (n.estimated) " · оценка" else "", style = MaterialTheme.typography.bodySmall)
@@ -355,7 +356,7 @@ private fun NutritionItemEditor(initial: NutritionItem, onClose: () -> Unit, onS
                     }
                     HorizontalDivider()
                     Text("Добавить или исправить значение", style = MaterialTheme.typography.titleMedium)
-                    ChoiceField("Нутриент", nutrientId, choices) { id -> nutrientId = id; value = nutrients.firstOrNull { it.id == id }?.amount?.let(::nf).orEmpty() }
+                    ChoiceField("Нутриент", nutrientId, choices) { id -> nutrientId = id; value = nutrients.firstOrNull { it.id == id }?.amount?.let(::inputNumber).orEmpty() }
                     val definition = NutritionReferences.find(nutrientId)
                     val existing = nutrients.firstOrNull { it.id == nutrientId }
                     val nutrientUnit = definition?.unit ?: existing?.unit.orEmpty()
