@@ -1,6 +1,7 @@
 package com.fitnessapp.summary.ui.day
 
 import com.fitnessapp.summary.ui.components.readScreen
+import com.fitnessapp.summary.ui.nutrition.QuickNutritionEntry
 import com.fitnessapp.summary.ui.components.ReadStatus
 import com.fitnessapp.summary.ui.components.rememberCurrentDate
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -151,8 +152,10 @@ fun DayScreen(app:FitnessSummaryApp,requestedDay:Long?=null,onDateConsumed:()->U
         readiness?.isEmpty==false || training?.isEmpty==false || period.episodes.isNotEmpty() ||
         health?.floors!=null || body?.day==epochDay || height?.day==epochDay
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+    Column(Modifier.fillMaxSize()) {
+        QuickNutritionEntry(app)
+        LazyColumn(
+        modifier = Modifier.weight(1f),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -211,6 +214,7 @@ fun DayScreen(app:FitnessSummaryApp,requestedDay:Long?=null,onDateConsumed:()->U
         if (archive!=null && period.episodes.isNotEmpty()) {
             item { SectionHeader("Записи тренировок") }
             items(period.displayGroups,key={it.key}) { group -> WorkoutGroupCard(group) }
+        }
         }
     }
 }

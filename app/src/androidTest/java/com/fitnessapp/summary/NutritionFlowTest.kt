@@ -147,6 +147,37 @@ class NutritionFlowTest {
             }
         }
     }
+    @Test fun quickTextFromFirstScreenIsSavedWithoutNavigation() {
+        val app = ApplicationProvider.getApplicationContext<FitnessSummaryApp>()
+        val repo = app.nutritionRepository
+        check(repo.owner.value == NutritionRepository.LOCAL_OWNER)
+        runBlocking { repo.setServerUrl("") }
+        val marker = "TEST_ONLY_QUICK_FOOD 150 г"
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { activity ->
+                compose.onNodeWithTag("quick-food-camera").assertIsDisplayed()
+                compose.onNodeWithTag("quick-food-text").assertIsDisplayed().performClick()
+                compose.onNodeWithTag("quick-food-input").performTextInput(marker)
+                activity.recreate()
+                compose.waitForIdle()
+                compose.onNodeWithText("Сохранить и распознать").performClick()
+                compose.waitUntil(15000) {
+                    runBlocking { repo.observeMeals().first().any { it.text == marker && it.recognitionState == "queued" } }
+                }
+                val meal = runBlocking { repo.observeMeals().first().single { it.text == marker } }
+                assertEquals("draft", meal.status)
+                assertEquals(LocalDate.now().toString(), meal.date)
+                compose.waitUntil(15000) { compose.onAllNodesWithTag("quick-food-open").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("quick-food-camera").assertIsDisplayed()
+                screenshot("quick_food_home")
+                compose.onNodeWithTag("quick-food-open").performClick()
+                compose.onNodeWithTag("nutrition-meal-editor").assertIsDisplayed()
+            }
+        } finally {
+            runBlocking { repo.observeMeals().first().filter { it.text == marker }.forEach { repo.deleteMeal(it.id) } }
+        }
+    }
+
     private fun screenshot(name: String) {
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
