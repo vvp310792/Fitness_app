@@ -28,6 +28,12 @@ class NutritionPhotos(private val context: Context) {
         return Capture(photo, FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target))
     }
 
+    /** Убираем только пустую заготовку отменённой камеры; реальные снимки не удаляем. */
+    internal fun discardEmptyCapture(owner: String, id: String) {
+        val target = file(owner, NutritionPhoto(id = id))
+        if (target.isFile && target.length() == 0L) target.delete()
+    }
+
     suspend fun finishCapture(owner: String, photo: NutritionPhoto): NutritionPhoto = withContext(Dispatchers.IO) {
         val target = file(owner, photo)
         require(target.length() in 1..MAX_ORIGINAL_BYTES.toLong()) { "Снимок не сохранён или слишком велик" }
